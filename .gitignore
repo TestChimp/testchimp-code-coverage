@@ -1,0 +1,6 @@
+node_modules/
+dist/
+grammars/
+*.log
+.DS_Store
+.testchimp/coverage/

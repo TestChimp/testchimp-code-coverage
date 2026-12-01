@@ -1,0 +1,80 @@
+{
+  "name": "@testchimp/code-coverage",
+  "version": "0.1.0",
+  "description": "Function identity, change detection and code inventory for TestChimp's E2E code coverage lens. Runs client side: no source code leaves the machine.",
+  "license": "MIT",
+  "author": "TestChimp",
+  "homepage": "https://github.com/TestChimp/testchimp-code-coverage#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TestChimp/testchimp-code-coverage.git"
+  },
+  "bugs": {
+    "url": "https://github.com/TestChimp/testchimp-code-coverage/issues"
+  },
+  "keywords": [
+    "testchimp",
+    "code-coverage",
+    "e2e",
+    "playwright",
+    "tree-sitter",
+    "release"
+  ],
+  "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18.17.0"
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "testchimp-code-coverage": "dist/cli.js"
+  },
+  "files": [
+    "dist/",
+    "grammars/",
+    "README.md",
+    "LICENSE",
+    "NOTICE.md"
+  ],
+  "scripts": {
+    "grammars": "node scripts/copy-grammars.mjs",
+    "build": "npm run grammars && tsup",
+    "typecheck": "tsc -p . --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "bench": "npm run build && node scripts/bench.mjs",
+    "prepublishOnly": "npm run typecheck && npm test"
+  },
+  "dependencies": {
+    "picomatch": "^4.0.2",
+    "web-tree-sitter": "0.25.10",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "@types/picomatch": "^4.0.0",
+    "tree-sitter-c-sharp": "0.24.0",
+    "tree-sitter-java": "0.23.5",
+    "tree-sitter-javascript": "0.25.0",
+    "tree-sitter-python": "0.25.0",
+    "tree-sitter-typescript": "0.23.2",
+    "tsup": "^8.5.0",
+    "typescript": "^5.6.0"
+  }
+}
