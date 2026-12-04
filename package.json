@@ -62,6 +62,7 @@
     "prepublishOnly": "npm run typecheck && npm test"
   },
   "dependencies": {
+    "@jridgewell/trace-mapping": "^0.3.31",
     "picomatch": "^4.0.2",
     "web-tree-sitter": "0.25.10",
     "zod": "^4.1.0"

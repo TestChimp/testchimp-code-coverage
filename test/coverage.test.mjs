@@ -1,0 +1,202 @@
+import assert from 'node:assert/strict';
+import inspector from 'node:inspector';
+import vm from 'node:vm';
+import { test } from 'node:test';
+import { transform } from 'esbuild';
+import {
+  buildEvidence,
+  buildTestBitsets,
+  decodeBitset,
+  encodeBitset,
+  extractSourceMapRef,
+  mergeEvidence,
+  normalizeSourcePath,
+  offsetStates,
+  parseCoberturaXml,
+  parseCoveragePyJson,
+  parseJacocoXml,
+  scanSource,
+  v8ToLines,
+} from '../dist/index.js';
+
+test('normalizeSourcePath handles bundler prefixes', () => {
+  const root = '/work/repo';
+  const cases = [
+    ['webpack://_N_E/./app/page.tsx', 'app/page.tsx'],
+    ['webpack-internal:///(app-pages-browser)/./app/page.tsx', 'app/page.tsx'],
+    ['turbopack:///[project]/lib/greet.ts', 'lib/greet.ts'],
+    ['[project]/lib/greet.ts', 'lib/greet.ts'],
+    ['file:///work/repo/src/a.ts', 'src/a.ts'],
+    ['/@fs/work/repo/src/a.ts', 'src/a.ts'],
+    ['/work/repo/src/a.ts?v=123', 'src/a.ts'],
+    ['./src/a.ts', 'src/a.ts'],
+    ['src/%5Bid%5D/page.tsx', 'src/[id]/page.tsx'],
+    ['/work/repo/a/../b/c.ts', 'b/c.ts'],
+  ];
+  for (const [raw, want] of cases) assert.equal(normalizeSourcePath(raw, { repoRoot: root }), want, raw);
+  const dropped = [
+    'webpack://_N_E/./node_modules/react/index.js',
+    '[turbopack]/runtime.js',
+    '/other/repo/src/a.ts',
+    '../../outside.ts',
+    'webpack/runtime/hot',
+    '<anonymous>',
+    '',
+  ];
+  for (const raw of dropped) assert.equal(normalizeSourcePath(raw, { repoRoot: root }), null, raw);
+  assert.equal(normalizeSourcePath('/abs/x.ts'), null, 'absolute without repoRoot is dropped');
+});
+
+test('extractSourceMapRef decodes percent-encoding and data URIs', () => {
+  assert.deepEqual(extractSourceMapRef('x\n//# sourceMappingURL=%5Bturbopack%5D_runtime.js.map\n'), {
+    ref: '[turbopack]_runtime.js.map',
+  });
+  const json = JSON.stringify({ version: 3, sources: [], mappings: '' });
+  const b64 = Buffer.from(json).toString('base64');
+  assert.deepEqual(extractSourceMapRef(`x\n//# sourceMappingURL=data:application/json;base64,${b64}`), { inlineJson: json });
+  assert.equal(extractSourceMapRef('no map here'), null);
+});
+
+test('offsetStates: innermost range wins', () => {
+  const states = offsetStates(
+    {
+      url: 'x',
+      functions: [
+        { ranges: [{ startOffset: 0, endOffset: 10, count: 1 }] },
+        { ranges: [{ startOffset: 4, endOffset: 6, count: 0 }] },
+      ],
+    },
+    10,
+  );
+  assert.deepEqual([...states], [1, 1, 1, 1, 2, 2, 1, 1, 1, 1]);
+});
+
+const TS = [
+  'export function a(x: number) {', // 1
+  '  if (x > 0) {', // 2
+  '    return 1;', // 3
+  '  }', // 4
+  '  return 2;', // 5
+  '}', // 6
+  'export function b() {', // 7
+  '  return 3;', // 8
+  '}', // 9
+].join('\n');
+
+async function runV8(callA) {
+  const { code } = await transform(TS, { loader: 'ts', sourcemap: 'inline', sourcefile: 'src/m.ts', format: 'iife', globalName: 'M' });
+  const session = new inspector.Session();
+  session.connect();
+  const post = (m, p) => new Promise((res, rej) => session.post(m, p, (e, r) => (e ? rej(e) : res(r))));
+  await post('Profiler.enable');
+  await post('Profiler.startPreciseCoverage', { callCount: false, detailed: true });
+  const url = 'file:///tmp/tc-cov-test/m.js';
+  vm.runInThisContext(code, { filename: url });
+  if (callA) globalThis.M.a(1);
+  const { result } = await post('Profiler.takePreciseCoverage');
+  await post('Profiler.stopPreciseCoverage');
+  session.disconnect();
+  return { code, scripts: result.filter((s) => s.url === url) };
+}
+
+test('v8ToLines maps real inspector coverage to source lines', async () => {
+  const { code, scripts } = await runV8(true);
+  assert.equal(scripts.length, 1);
+  const cov = await v8ToLines(scripts, {
+    getSource: () => code,
+    io: { readFile: () => undefined },
+    normalize: (src) => normalizeSourcePath(src, { repoRoot: '/tmp/tc-cov-test' }),
+  });
+  const lc = cov.get('src/m.ts');
+  assert.ok(lc, `no coverage for src/m.ts; have ${[...cov.keys()]}`);
+  assert.ok(lc.covered.has(3), 'return 1 ran');
+  assert.ok(lc.executable.has(5) && !lc.covered.has(5), 'return 2 is measurable but did not run');
+  assert.ok(lc.executable.has(8) && !lc.covered.has(8), 'b never ran');
+
+  const inv = await scanSource('src/m.ts', TS);
+  const file = { ...inv, blobSha: 'x', componentName: 'web' };
+  const ev = buildEvidence([file], cov, 'CLIENT');
+  const a = ev.units.find((u) => u.signature.startsWith('a('));
+  const b = ev.units.find((u) => u.signature.startsWith('b('));
+  assert.ok(a && b, ev.units.map((u) => u.signature).join('|'));
+  assert.ok(a.coveredRelLines.length > 0 && a.coveredRelLines.length < a.executableRelLines.length, 'a is partial');
+  assert.equal(b.coveredRelLines.length, 0, 'b is uncovered');
+  assert.ok(b.executableRelLines.length > 0);
+  assert.equal(a.side, 'CLIENT');
+  assert.equal(a.componentName, 'web');
+});
+
+const JACOCO = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd">
+<report name="x"><package name="demo"><class name="demo/Server" sourcefilename="Server.java"/>
+<sourcefile name="Server.java"><line nr="4" mi="3" ci="0"/><line nr="6" mi="0" ci="3"/><line nr="14" mi="5" ci="17"/><line nr="15" mi="0" ci="0"/></sourcefile>
+</package><package name="other"><sourcefile name="Skip.java"><line nr="1" mi="0" ci="1"/></sourcefile></package></report>`;
+
+test('parseJacocoXml: ci>0 is covered; skips unresolved and zero-instruction lines', () => {
+  const cov = parseJacocoXml(JACOCO, (p) => (p === 'demo/Server.java' ? 'src/main/java/demo/Server.java' : null));
+  assert.deepEqual([...cov.keys()], ['src/main/java/demo/Server.java']);
+  const lc = cov.get('src/main/java/demo/Server.java');
+  assert.deepEqual([...lc.executable].sort((a, b) => a - b), [4, 6, 14]);
+  assert.deepEqual([...lc.covered].sort((a, b) => a - b), [6, 14]);
+});
+
+test('parseCoberturaXml ORs hits across methods and resolves paths', () => {
+  const xml = `<coverage><packages><package><classes>
+<class name="G" filename="/repo/Svc/G.cs"><methods><method name="A"><lines><line number="5" hits="0"/></lines></method>
+<method name="B"><lines><line number="5" hits="2"/><line number="6" hits="0"/></lines></method></methods>
+<lines><line number="5" hits="2"/><line number="6" hits="0"/></lines></class>
+<class name="Z" filename="/elsewhere/Z.cs"><lines><line number="1" hits="1"/></lines></class>
+</classes></package></packages></coverage>`;
+  const cov = parseCoberturaXml(xml, (p) => (p.startsWith('/repo/') ? p.slice(6) : null));
+  assert.deepEqual([...cov.keys()], ['Svc/G.cs']);
+  const lc = cov.get('Svc/G.cs');
+  assert.deepEqual([...lc.covered], [5]);
+  assert.deepEqual([...lc.executable].sort(), [5, 6]);
+});
+
+test('parseCoveragePyJson', () => {
+  const cov = parseCoveragePyJson(
+    { files: { 'app.py': { executed_lines: [1, 2], missing_lines: [5] }, '/x/venv/y.py': { executed_lines: [1], missing_lines: [] } } },
+    (p) => (p === 'app.py' ? p : null),
+  );
+  assert.deepEqual([...cov.keys()], ['app.py']);
+  assert.deepEqual([...cov.get('app.py').covered], [1, 2]);
+  assert.deepEqual([...cov.get('app.py').executable].sort(), [1, 2, 5]);
+});
+
+test('mergeEvidence unions lines per (functionId, bodyHash, side) and never mixes bodyHashes', () => {
+  const base = { functionId: 'f', bodyHash: 'h1', side: 'SERVER', componentName: 'api', path: 'a.ts', signature: 's' };
+  const merged = mergeEvidence([
+    { ...base, executableRelLines: [0, 1, 2], coveredRelLines: [0] },
+    { ...base, executableRelLines: [0, 1, 2], coveredRelLines: [2] },
+    { ...base, bodyHash: 'h2', executableRelLines: [0], coveredRelLines: [0] },
+  ]);
+  assert.equal(merged.length, 2);
+  const h1 = merged.find((m) => m.bodyHash === 'h1');
+  assert.deepEqual(h1.coveredRelLines, [0, 2]);
+});
+
+test('bitsets round trip, including sizes that are not multiples of 8', () => {
+  for (const n of [0, 1, 7, 8, 9, 64, 1001]) {
+    const order = Array.from({ length: n }, (_, i) => `f${String(i).padStart(5, '0')}`);
+    const present = new Set(order.filter((_, i) => i % 3 === 0));
+    assert.deepEqual(decodeBitset(order, encodeBitset(order, present)), present, `n=${n}`);
+  }
+  const { functionIds, tests } = buildTestBitsets(['b', 'a', 'c', 'a'], new Map([['t1', new Set(['c'])]]));
+  assert.deepEqual(functionIds, ['a', 'b', 'c']);
+  assert.deepEqual(decodeBitset(functionIds, tests.t1), new Set(['c']));
+});
+
+test('declaration line is ignored when the body has measurable lines', async () => {
+  const src = ['def f(x):', '    y = x + 1', '    return y', '', 'def g(): return 1'].join('\n');
+  const inv = await scanSource('app.py', src);
+  const file = { ...inv, blobSha: 'x', componentName: 'api' };
+  // coverage.py: `def` lines run at import; f's body never ran.
+  const cov = parseCoveragePyJson({ files: { 'app.py': { executed_lines: [1, 5], missing_lines: [2, 3] } } }, (p) => p);
+  const ev = buildEvidence([file], cov, 'SERVER');
+  const f = ev.units.find((u) => u.signature.startsWith('f('));
+  const g = ev.units.find((u) => u.signature.startsWith('g('));
+  assert.deepEqual(f.coveredRelLines, [], 'import-time def line must not make f look executed');
+  assert.ok(!f.executableRelLines.includes(0));
+  assert.ok(g.coveredRelLines.length === 1, 'one-liner keeps its only line');
+});
