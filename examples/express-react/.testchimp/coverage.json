@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "components": [
+    {
+      "name": "web",
+      "sourceRoots": ["web/src"],
+      "collectors": [{ "type": "browser", "sourceMaps": { "from": "served" } }]
+    },
+    {
+      "name": "api",
+      "sourceRoots": ["server"],
+      "collectors": [{ "type": "node-inspector", "endpoints": ["127.0.0.1:9339"] }]
+    }
+  ]
+}
