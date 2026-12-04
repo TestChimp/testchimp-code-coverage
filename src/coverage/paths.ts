@@ -46,6 +46,8 @@ export function normalizeSourcePath(raw: string, opts: NormalizePathOptions = {}
   }
   p = p.replace(/^turbopack:\/\/\/?/, '');
   p = p.replace(/^ng:\/\/\/?/, '');
+  // A served URL (vite, esbuild, plain http) is not a repo path; callers map it with their own knowledge of the repo.
+  if (/^https?:\/\//i.test(p)) return null;
   p = p.replace(/^file:\/\//, '');
   p = p.replace(/^\/@fs\//, '/');
   p = p.replace(/^\[project\]\//, '');

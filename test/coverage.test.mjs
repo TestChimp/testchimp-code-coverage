@@ -21,6 +21,11 @@ import {
   v8ToLines,
 } from '../dist/index.js';
 
+test('normalizeSourcePath leaves served http(s) URLs to the caller', () => {
+  assert.equal(normalizeSourcePath('http://127.0.0.1:5000/src/math.ts', { repoRoot: '/work/repo' }), null);
+  assert.equal(normalizeSourcePath('https://app.example.com/_next/static/x.js'), null);
+});
+
 test('normalizeSourcePath handles bundler prefixes', () => {
   const root = '/work/repo';
   const cases = [
