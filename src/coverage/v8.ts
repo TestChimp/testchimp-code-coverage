@@ -19,6 +19,11 @@ export interface V8ConvertOptions {
   io: MapIO;
   /** Map a resolved source path from the map to a repo-relative path, or null to drop it. */
   normalize(resolvedSource: string, script: V8Script): string | null;
+  /**
+   * Repo path for a script that has no source map and IS the source (plain JavaScript run as written). Lines then
+   * map one to one. Return null to skip the script.
+   */
+  identity?(script: V8Script): string | null;
   /** Skip scripts early (e.g. extensions, node internals). */
   includeScript?(script: V8Script): boolean;
 }
@@ -92,7 +97,11 @@ export async function v8ToLines(scripts: V8Script[], opts: V8ConvertOptions): Pr
     const src = await opts.getSource(script);
     if (src === undefined) continue;
     const loaded = await loadSourceMap(script.url, src, opts.io);
-    if (!loaded) continue;
+    if (!loaded) {
+      const own = opts.identity?.(script) ?? null;
+      if (own) identityLines(out, own, script, src);
+      continue;
+    }
     const map = loaded.json.sections ? new FlattenMap(loaded.json, loaded.mapUrl) : new TraceMap(loaded.json, loaded.mapUrl);
     const states = offsetStates(script, src.length);
     const depth = functionDepth(script, src.length);
@@ -124,4 +133,20 @@ export async function v8ToLines(scripts: V8Script[], opts: V8ConvertOptions): Pr
     }
   }
   return out;
+}
+
+
+/** One source line per generated line: judged by the state at its first non-blank character. */
+function identityLines(out: CoverageByPath, path: string, script: V8Script, src: string): void {
+  const states = offsetStates(script, src.length);
+  const starts = lineStarts(src);
+  for (let i = 0; i < starts.length; i++) {
+    const end = i + 1 < starts.length ? starts[i + 1] : src.length;
+    let o = starts[i];
+    while (o < end && /\s/.test(src[o])) o++;
+    if (o >= end) continue;
+    const st = states[o];
+    if (st === UNSET) continue;
+    addLine(out, path, i + 1, st === COVERED);
+  }
 }

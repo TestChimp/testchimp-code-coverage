@@ -27,3 +27,4 @@ export {
   type CollectorConfig,
 } from './config.js';
 export * from './coverage/index.js';
+export * from './collectors/index.js';
