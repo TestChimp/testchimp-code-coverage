@@ -44,10 +44,40 @@ export function offsetStates(script: V8Script, length: number): Uint8Array {
   return states;
 }
 
-function lineStarts(src: string): number[] {
+/** Offsets at which each line starts. Source maps and V8 break lines at \n, \r, \r\n, U+2028, U+2029. */
+export function lineStarts(src: string): number[] {
   const starts = [0];
-  for (let i = 0; i < src.length; i++) if (src.charCodeAt(i) === 10) starts.push(i + 1);
+  for (let i = 0; i < src.length; i++) {
+    const c = src.charCodeAt(i);
+    if (c === 10 || c === 0x2028 || c === 0x2029) starts.push(i + 1);
+    else if (c === 13) {
+      if (src.charCodeAt(i + 1) === 10) i++;
+      starts.push(i + 1);
+    }
+  }
   return starts;
+}
+
+/**
+ * Function nesting depth at each offset (number of function ranges containing it). Module-level
+ * wiring (export tables, hoisting) sits in an outer function and says nothing about whether a
+ * nested function's body ran, so each source line is judged by its deepest segments only.
+ */
+export function functionDepth(script: V8Script, length: number): Uint16Array {
+  const diff = new Int32Array(length + 1);
+  for (const f of script.functions) {
+    const r = f.ranges[0];
+    if (!r) continue;
+    diff[Math.max(0, r.startOffset)]++;
+    diff[Math.min(r.endOffset, length)]--;
+  }
+  const depth = new Uint16Array(length);
+  let cur = 0;
+  for (let i = 0; i < length; i++) {
+    cur += diff[i];
+    depth[i] = cur;
+  }
+  return depth;
 }
 
 /**
@@ -65,10 +95,13 @@ export async function v8ToLines(scripts: V8Script[], opts: V8ConvertOptions): Pr
     if (!loaded) continue;
     const map = loaded.json.sections ? new FlattenMap(loaded.json, loaded.mapUrl) : new TraceMap(loaded.json, loaded.mapUrl);
     const states = offsetStates(script, src.length);
+    const depth = functionDepth(script, src.length);
     const starts = lineStarts(src);
 
-    // A source line is covered if any segment on it is covered, so accumulate before adding.
-    const perFile = new Map<string, Map<number, boolean>>();
+    // Per source line, only the deepest-function segments count: an uncalled arrow on a line whose
+    // module-level part ran is uncovered, and a line with only module-level code is judged by it.
+    interface Acc { depth: number; covered: boolean }
+    const perFile = new Map<string, Map<number, Acc>>();
     eachMapping(map, (m) => {
       if (m.source == null || m.originalLine == null) return;
       const lineStart = starts[m.generatedLine - 1];
@@ -78,13 +111,16 @@ export async function v8ToLines(scripts: V8Script[], opts: V8ConvertOptions): Pr
       const st = states[offset];
       if (st === UNSET) return;
       let lines = perFile.get(m.source);
-      if (!lines) perFile.set(m.source, (lines = new Map()));
-      lines.set(m.originalLine, (lines.get(m.originalLine) ?? false) || st === COVERED);
+      if (!lines) perFile.set(m.source, (lines = new Map<number, Acc>()));
+      const d = depth[offset];
+      const acc = lines.get(m.originalLine);
+      if (!acc || d > acc.depth) lines.set(m.originalLine, { depth: d, covered: st === COVERED });
+      else if (d === acc.depth && st === COVERED) acc.covered = true;
     });
     for (const [source, lines] of perFile) {
       const path = opts.normalize(source, script);
       if (!path) continue;
-      for (const [line, covered] of lines) addLine(out, path, line, covered);
+      for (const [line, a] of lines) addLine(out, path, line, a.covered);
     }
   }
   return out;

@@ -22,6 +22,11 @@ export interface RawUnit {
   endLine: number;
   /** Lines (relative to startLine) that hold code owned by this unit. */
   codeRelLines: number[];
+  /**
+   * Line (relative to startLine) where the function body begins; lines before it are declaration
+   * (decorators, `def`, signature). 0 when the body opens on the signature line (`{`).
+   */
+  bodyStartRel: number;
   bodyHash: string;
   /** Package or namespace when the language defines it in source (Java, C#). */
   packageName: string | null;

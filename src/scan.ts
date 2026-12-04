@@ -47,6 +47,7 @@ function scanAngularTemplate(content: string): RawUnit[] {
       startLine: 1,
       endLine: end,
       codeRelLines,
+      bodyStartRel: 0,
       bodyHash: hashTokens(tokens),
       packageName: null,
     },

@@ -1,17 +1,22 @@
 import { addLine, type CoverageByPath } from './lines.js';
 
-/** Maps a path as written in a report to a repo-relative path, or null to drop it. */
-export type ResolvePath = (reportPath: string) => string | null;
+/**
+ * Maps a path as written in a report to a repo-relative path, or null to drop it. `sources` are the
+ * Cobertura `<source>` roots, which relative `filename`s are relative to (coverage.py).
+ */
+export type ResolvePath = (reportPath: string, sources?: string[]) => string | null;
 
 function attrs(tag: string): Record<string, string> {
   const out: Record<string, string> = {};
-  const re = /([\w:-]+)\s*=\s*"([^"]*)"/g;
-  for (let m = re.exec(tag); m; m = re.exec(tag)) out[m[1]] = unescapeXml(m[2]);
+  const re = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  for (let m = re.exec(tag); m; m = re.exec(tag)) out[m[1]] = unescapeXml(m[2] ?? m[3] ?? '');
   return out;
 }
 
 function unescapeXml(s: string): string {
   return s
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
@@ -59,12 +64,13 @@ export function parseJacocoXml(xml: string, resolve: ResolvePath): CoverageByPat
  */
 export function parseCoberturaXml(xml: string, resolve: ResolvePath): CoverageByPath {
   const out: CoverageByPath = new Map();
+  const sources = [...xml.matchAll(/<source>([^<]*)<\/source>/g)].map((m) => unescapeXml(m[1].trim())).filter(Boolean);
   const tokens = xml.matchAll(/<class\b([^>]*?)(\/?)>|<\/class>|<line\b([^>]*?)\/?>/g);
   let file: string | null = null;
   for (const t of tokens) {
     if (t[0].startsWith('<class')) {
       const filename = attrs(t[1]).filename;
-      file = filename ? resolve(filename) : null;
+      file = filename ? resolve(filename, sources) : null;
       if (t[2] === '/') file = null;
     } else if (t[0] === '</class>') {
       file = null;

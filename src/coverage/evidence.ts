@@ -25,6 +25,8 @@ export interface FileEvidence {
    * "ran zero lines".
    */
   unmeasured: string[];
+  /** Covered paths with no inventory entry (out of scope, deleted, or scanned at another SHA). */
+  unknownPaths?: string[];
 }
 
 /**
@@ -39,17 +41,16 @@ export function buildFileEvidence(file: ScannedFile, cov: CoverageByPath, side: 
   for (const u of file.units) {
     const executableRelLines: number[] = [];
     const coveredRelLines: number[] = [];
-    for (const rel of u.codeRelLines) {
+    // Lines before the body (decorators, `def`, signature) run at import/definition time and say
+    // nothing about the body. Keep them only when nothing else is measurable (one-liners).
+    const rels = [...u.codeRelLines].sort((x, y) => x - y);
+    const bodyRels = rels.filter((rel) => rel >= u.bodyStartRel && lc.executable.has(u.startLine + rel));
+    const useRels = bodyRels.length ? bodyRels : rels;
+    for (const rel of useRels) {
       const abs = u.startLine + rel;
       if (!lc.executable.has(abs)) continue;
       executableRelLines.push(rel);
       if (lc.covered.has(abs)) coveredRelLines.push(rel);
-    }
-    // The declaration line proves nothing about the body: bundlers map export wiring onto it, and
-    // Python runs `def` at import. Drop it unless it is the only measurable line (one-liners).
-    if (executableRelLines.length > 1 && executableRelLines[0] === 0) {
-      executableRelLines.shift();
-      if (coveredRelLines[0] === 0) coveredRelLines.shift();
     }
     if (!executableRelLines.length) {
       unmeasured.push(u.functionId);
@@ -71,13 +72,16 @@ export function buildFileEvidence(file: ScannedFile, cov: CoverageByPath, side: 
 
 /** Evidence for every scanned file the coverage touches. Files absent from `cov` are skipped. */
 export function buildEvidence(files: Iterable<ScannedFile>, cov: CoverageByPath, side: EvidenceSide): FileEvidence {
-  const all: FileEvidence = { units: [], unmeasured: [] };
+  const all: FileEvidence = { units: [], unmeasured: [], unknownPaths: [] };
+  const known = new Set<string>();
   for (const f of files) {
+    known.add(f.path);
     if (!cov.has(f.path)) continue;
     const e = buildFileEvidence(f, cov, side);
     all.units.push(...e.units);
     all.unmeasured.push(...e.unmeasured);
   }
+  for (const path of cov.keys()) if (!known.has(path)) all.unknownPaths!.push(path);
   return all;
 }
 

@@ -11,7 +11,9 @@ import {
   extractSourceMapRef,
   mergeEvidence,
   normalizeSourcePath,
+  lineStarts,
   offsetStates,
+  orderedFunctionIds,
   parseCoberturaXml,
   parseCoveragePyJson,
   parseJacocoXml,
@@ -199,4 +201,80 @@ test('declaration line is ignored when the body has measurable lines', async () 
   assert.deepEqual(f.coveredRelLines, [], 'import-time def line must not make f look executed');
   assert.ok(!f.executableRelLines.includes(0));
   assert.ok(g.coveredRelLines.length === 1, 'one-liner keeps its only line');
+});
+
+test('review: repo dirs named webpack / *-internal survive; Windows and scoped namespaces', () => {
+  const root = '/repo';
+  assert.equal(normalizeSourcePath('webpack/config.ts', { repoRoot: root }), 'webpack/config.ts');
+  assert.equal(normalizeSourcePath('/repo/webpack/a.ts', { repoRoot: root }), 'webpack/a.ts');
+  assert.equal(normalizeSourcePath('core-internal/src/a.ts', { repoRoot: root }), 'core-internal/src/a.ts');
+  assert.equal(normalizeSourcePath('/repo/app-internal/a.ts', { repoRoot: root }), 'app-internal/a.ts');
+  assert.equal(normalizeSourcePath('webpack://ns/webpack/runtime/hot'), null);
+  assert.equal(normalizeSourcePath('C:\\repo\\src\\a.ts', { repoRoot: 'C:/repo' }), 'src/a.ts');
+  assert.equal(normalizeSourcePath('file:///C:/repo/src/a.ts', { repoRoot: 'C:\\repo' }), 'src/a.ts');
+  assert.equal(normalizeSourcePath('file:///c:/Repo/src/a.ts', { repoRoot: 'C:/repo' }), 'src/a.ts');
+  assert.equal(normalizeSourcePath('webpack://@scope/name/./src/a.ts', { repoRoot: root }), 'src/a.ts');
+  assert.equal(normalizeSourcePath('webpack://name/src/a.ts', { repoRoot: root }), 'src/a.ts');
+  assert.equal(normalizeSourcePath('/repo/src/a%3Fb.ts', { repoRoot: root }), 'src/a?b.ts');
+});
+
+test('review: cobertura <source> roots reach the resolver (coverage.py)', () => {
+  const xml = `<coverage><sources><source>/repo/svc</source></sources><packages><package><classes>
+<class name="m" filename="pkg/mod.py"><lines><line number="3" hits="1"/></lines></class></classes></package></packages></coverage>`;
+  const cov = parseCoberturaXml(xml, (p, sources) => (sources?.length ? `${sources[0].replace('/repo/', '')}/${p}` : null));
+  assert.deepEqual([...cov.keys()], ['svc/pkg/mod.py']);
+});
+
+test('review: decorated python function never called is not covered by its decorator/def lines', async () => {
+  const src = ['@app.get("/x")', 'def view():', '    a = 1', '    return a'].join('\n');
+  const inv = await scanSource('app.py', src);
+  const file = { ...inv, blobSha: 'x', componentName: 'api' };
+  const cov = parseCoveragePyJson({ files: { 'app.py': { executed_lines: [1, 2], missing_lines: [3, 4] } } }, (p) => p);
+  const ev = buildEvidence([file], cov, 'SERVER');
+  const u = ev.units.find((x) => x.signature.startsWith('view('));
+  assert.ok(u.executableRelLines.length > 0);
+  assert.equal(u.coveredRelLines.length, 0);
+  assert.ok(u.executableRelLines.every((r) => r >= 2), `got ${u.executableRelLines}`);
+});
+
+test('review: uncalled one-line arrow is not covered by module-level wiring (real V8)', async () => {
+  const ts = ['export const f = (x: number) => x + 1;', 'export const g = (x: number) => x + 2;'].join('\n');
+  const { code } = await transform(ts, { loader: 'ts', sourcemap: 'inline', sourcefile: 'src/n.ts', format: 'iife', globalName: 'N' });
+  const session = new inspector.Session();
+  session.connect();
+  const post = (m, p) => new Promise((res, rej) => session.post(m, p, (e, r) => (e ? rej(e) : res(r))));
+  await post('Profiler.enable');
+  await post('Profiler.startPreciseCoverage', { callCount: false, detailed: true });
+  const url = 'file:///tmp/tc-cov-test/n.js';
+  vm.runInThisContext(code, { filename: url });
+  globalThis.N.g(1); // g called, f never
+  const { result } = await post('Profiler.takePreciseCoverage');
+  await post('Profiler.stopPreciseCoverage');
+  session.disconnect();
+  const cov = await v8ToLines(result.filter((s) => s.url === url), {
+    getSource: () => code,
+    io: { readFile: () => undefined },
+    normalize: (s) => normalizeSourcePath(s, { repoRoot: '/tmp/tc-cov-test' }),
+  });
+  const lc = cov.get('src/n.ts');
+  assert.ok(lc.executable.has(1) && !lc.covered.has(1), 'f never ran');
+  assert.ok(lc.covered.has(2), 'g ran');
+});
+
+test('review: lineStarts honours \\r, \\r\\n and U+2028; equal-size nested ranges; unknown paths reported', async () => {
+  assert.deepEqual(lineStarts('a\nb\r\nc\rd\u2028e'), [0, 2, 5, 7, 9]);
+  const states = offsetStates(
+    { url: 'x', functions: [{ ranges: [{ startOffset: 0, endOffset: 4, count: 1 }] }, { ranges: [{ startOffset: 0, endOffset: 4, count: 0 }] }] },
+    4,
+  );
+  assert.deepEqual([...states], [2, 2, 2, 2], 'later equal-size range overrides (stable sort)');
+  const ev = buildEvidence([], new Map([['gone.ts', { executable: new Set([1]), covered: new Set([1]) }]]), 'SERVER');
+  assert.deepEqual(ev.unknownPaths, ['gone.ts']);
+});
+
+test('review: bitset fixed vector (LSB-first) with non-BMP ids sorted by UTF-16 code units', () => {
+  const order = orderedFunctionIds(['b', '\u{1F600}', 'a', '\uFF21']);
+  // UTF-16 code-unit order: the surrogate pair (0xD83D..) sorts before U+FF21, unlike code-point order.
+  assert.deepEqual(order, ['a', 'b', '\u{1F600}', '\uFF21']);
+  assert.equal(encodeBitset(order, new Set(['a', '\u{1F600}'])), Buffer.from([0b101]).toString('base64'));
 });

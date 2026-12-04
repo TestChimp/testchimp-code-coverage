@@ -12,6 +12,24 @@ import type { RawUnit, UnitKind } from './types.js';
  * gets a synthetic `<module>` unit when it has executable top-level code.
  */
 
+/** Row where the first function-like descendant's `body` field starts (shallow BFS), or null. */
+function findBodyRow(nodes: Node[]): number | null {
+  let level: Node[] = nodes;
+  for (let depth = 0; depth < 5 && level.length; depth++) {
+    const next: Node[] = [];
+    for (const n of level) {
+      const body = n.childForFieldName('body');
+      if (body) return body.startPosition.row;
+      for (let i = 0; i < n.namedChildCount; i++) {
+        const c = n.namedChild(i);
+        if (c) next.push(c);
+      }
+    }
+    level = next;
+  }
+  return null;
+}
+
 export type Mode = 'module' | 'class' | 'object';
 
 export interface Ctx {
@@ -170,6 +188,8 @@ export function runEngine(root: Node, spec: LangSpec): RawUnit[] {
       if (n.endPosition.column === 0 && e > n.startPosition.row) e -= 1;
       end = Math.max(end, e);
     }
+    const bodyRow = kind === 'module' || kind === 'class-init' || kind === 'template' ? null : findBodyRow(rangeNodes);
+    const bodyStartRel = bodyRow === null ? 0 : Math.max(0, Math.min(bodyRow, end) - start);
     const codeRelLines = [...rows].filter((r) => r >= start && r <= end).map((r) => r - start).sort((a, b) => a - b);
     units.push({
       signature,
@@ -178,6 +198,7 @@ export function runEngine(root: Node, spec: LangSpec): RawUnit[] {
       startLine: start + 1,
       endLine: end + 1,
       codeRelLines,
+      bodyStartRel,
       bodyHash: hashTokens(tokens),
       packageName: ns ?? filePackage,
     });
