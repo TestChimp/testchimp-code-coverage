@@ -283,3 +283,16 @@ test('review: bitset fixed vector (LSB-first) with non-BMP ids sorted by UTF-16 
   assert.deepEqual(order, ['a', 'b', '\u{1F600}', '\uFF21']);
   assert.equal(encodeBitset(order, new Set(['a', '\u{1F600}'])), Buffer.from([0b101]).toString('base64'));
 });
+
+test('v8ToLines: unreportedAsUncovered marks code V8 never reported as not executed (late-attached Node inspector)', async () => {
+  const src = 'function a() {\n  return 1;\n}\nfunction never() {\n  return 2;\n}\na();\n';
+  // V8 attached after startup: only `a` ran afterwards; `never` was never compiled so it is absent.
+  const script = { url: 'file:///r/x.js', functions: [{ functionName: 'a', ranges: [{ startOffset: 0, endOffset: 30, count: 1 }] }] };
+  const run = (extra) => v8ToLines([script], { getSource: () => src, io: { readFile: () => undefined, fetchText: async () => undefined }, normalize: () => null, identity: () => 'x.js', ...extra });
+  const plain = await run({});
+  assert.equal(plain.get('x.js').executable.has(5), false, 'default: unreported lines stay unmeasured');
+  const lenient = await run({ unreportedAsUncovered: true });
+  assert.equal(lenient.get('x.js').executable.has(5), true);
+  assert.equal(lenient.get('x.js').covered.has(5), false);
+  assert.equal(lenient.get('x.js').covered.has(2), true);
+});

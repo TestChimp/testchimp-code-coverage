@@ -26,6 +26,12 @@ export interface V8ConvertOptions {
   identity?(script: V8Script): string | null;
   /** Skip scripts early (e.g. extensions, node internals). */
   includeScript?(script: V8Script): boolean;
+  /**
+   * For a collector that attached after the program started: V8 then never reports functions that were not called
+   * since, so code with no report is treated as not executed instead of unmeasured. Applies to scripts without a
+   * source map. Code that only ran at startup reads as not executed too.
+   */
+  unreportedAsUncovered?: boolean;
 }
 
 const UNSET = 0;
@@ -99,7 +105,7 @@ export async function v8ToLines(scripts: V8Script[], opts: V8ConvertOptions): Pr
     const loaded = await loadSourceMap(script.url, src, opts.io);
     if (!loaded) {
       const own = opts.identity?.(script) ?? null;
-      if (own) identityLines(out, own, script, src);
+      if (own) identityLines(out, own, script, src, !!opts.unreportedAsUncovered);
       continue;
     }
     const map = loaded.json.sections ? new FlattenMap(loaded.json, loaded.mapUrl) : new TraceMap(loaded.json, loaded.mapUrl);
@@ -137,7 +143,7 @@ export async function v8ToLines(scripts: V8Script[], opts: V8ConvertOptions): Pr
 
 
 /** One source line per generated line: judged by the state at its first non-blank character. */
-function identityLines(out: CoverageByPath, path: string, script: V8Script, src: string): void {
+function identityLines(out: CoverageByPath, path: string, script: V8Script, src: string, unreportedAsUncovered = false): void {
   const states = offsetStates(script, src.length);
   const starts = lineStarts(src);
   for (let i = 0; i < starts.length; i++) {
@@ -146,7 +152,10 @@ function identityLines(out: CoverageByPath, path: string, script: V8Script, src:
     while (o < end && /\s/.test(src[o])) o++;
     if (o >= end) continue;
     const st = states[o];
-    if (st === UNSET) continue;
+    if (st === UNSET) {
+      if (unreportedAsUncovered) addLine(out, path, i + 1, false);
+      continue;
+    }
     addLine(out, path, i + 1, st === COVERED);
   }
 }
