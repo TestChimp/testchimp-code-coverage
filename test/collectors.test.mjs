@@ -18,6 +18,7 @@ import {
   parseCoveragePyJson,
   v8ToLines,
   isServerSourceUrl,
+  StaleClassesError,
 } from '../dist/index.js';
 
 const JAC_DIR = '/tmp/jac';
@@ -169,4 +170,55 @@ test('coverage.py: combine then json; says what to do when nothing was written',
   assert.deepEqual(calls.map((c) => c[1]), ['coverage', 'coverage']);
   const cov = parseCoveragePyJson(json, (p) => p);
   assert.ok(cov.get('app/x.py').covered.has(1) && !cov.get('app/x.py').covered.has(2));
+});
+
+function fakeClient(over = {}) {
+  const sent = [];
+  return {
+    sent,
+    close() { this.closed = true; },
+    async send(method) {
+      sent.push(method);
+      if (over[method]) return over[method]();
+      if (method === 'Profiler.takePreciseCoverage') return { result: [{ url: 'file:///app/a.js', scriptId: '1', functions: [] }] };
+      if (method === 'Debugger.getScriptSource') return { scriptSource: 'x' };
+      return {};
+    },
+  };
+}
+
+test('one dead inspector target does not lose the others, and every socket is closed', async () => {
+  const good = fakeClient();
+  const dead = fakeClient({ 'Profiler.takePreciseCoverage': () => { throw new Error('socket closed'); } });
+  const clients = { 'ws://h:1/a': dead, 'ws://h:1/b': good };
+  const c = new NodeInspectorCollector(
+    ['h:1'],
+    async () => [{ webSocketDebuggerUrl: 'ws://x/a' }, { webSocketDebuggerUrl: 'ws://x/b' }],
+    async (u) => clients[u],
+  );
+  await c.start();
+  const out = await c.collect();
+  assert.equal(out.length, 1);
+  assert.ok(dead.closed && good.closed);
+  assert.deepEqual(c.unreachable, ['h:1']);
+});
+
+test('start closes a socket whose setup failed', async () => {
+  const bad = fakeClient({ 'Debugger.enable': () => { throw new Error('paused'); } });
+  const c = new NodeInspectorCollector(['h:1'], async () => [{ webSocketDebuggerUrl: 'ws://x/a' }], async () => bad);
+  await assert.rejects(c.start(), /no Node inspector answered/);
+  assert.ok(bad.closed);
+});
+
+test('jacoco report with mismatched classes is a StaleClassesError', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jr-'));
+  const out = join(dir, 'r.xml');
+  writeFileSync(out, '<report/>');
+  const exec = async () => ({ stdout: '', stderr: '[WARN] Classes in bundle \'x\' do not match with execution data.' });
+  await assert.rejects(jacocoReportXml('j.jar', 'e.exec', ['c'], ['s'], out, exec), StaleClassesError);
+});
+
+test('ensureTool surfaces an HTTP failure from the downloader', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'et-'));
+  await assert.rejects(ensureTool('http://x', join(dir, 'a.jar'), 'abc', async () => { throw new Error('download failed: HTTP 503'); }), /503/);
 });

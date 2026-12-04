@@ -6,12 +6,13 @@ export {
   JACOCO_CLI_SHA256,
   ensureJacocoCli,
   ensureTool,
-  jacocoAgentUrl,
   jacocoCliUrl,
   jacocoDump,
   jacocoReportXml,
   sha256,
   splitEndpoint,
+  StaleClassesError,
+  verifiedJar,
   toolsDir,
 } from './jacoco.js';
 export { dotnetSnapshot, readCobertura } from './dotnet.js';

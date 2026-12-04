@@ -34,7 +34,14 @@ export class GitRepo {
   }
 
   async git(args: string[]): Promise<string> {
-    const { stdout } = await execFileP('git', args, { cwd: this.root, maxBuffer: MAX_BUFFER });
+    // Never wait on a credential prompt; fetches get a deadline so a dead network cannot stall a test run.
+    const timeout = args[0] === 'fetch' ? 60_000 : undefined;
+    const { stdout } = await execFileP('git', args, {
+      cwd: this.root,
+      maxBuffer: MAX_BUFFER,
+      timeout,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    });
     return stdout;
   }
 

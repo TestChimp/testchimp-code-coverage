@@ -17,6 +17,9 @@ function split(endpoint: string): { host: string; port: number } {
   return { host: m[1], port: Number(m[2]) };
 }
 
+/** Per-call deadline: a paused inspector (--inspect-brk) never answers, and must not stall the test run. */
+const CALL_MS = 8000;
+
 export type FetchJson = (url: string) => Promise<any>;
 
 const defaultFetchJson: FetchJson = async (url) => {
@@ -61,9 +64,16 @@ export class NodeInspectorCollector {
           // The URL carries whatever host the process believes it has; reach it where we found it.
           const wsUrl = String(t.webSocketDebuggerUrl).replace(/^ws:\/\/[^/]+/, `ws://${host}:${port}`);
           const client = await this.connect(wsUrl);
-          await client.send('Profiler.enable');
-          await client.send('Debugger.enable');
-          await client.send('Profiler.startPreciseCoverage', { callCount: false, detailed: true });
+          try {
+            await client.send('Profiler.enable', undefined, CALL_MS);
+            await client.send('Debugger.enable', undefined, CALL_MS);
+            // Do not "take" once here to clear a prior client's counters: in binary mode that makes V8 stop reporting
+            // functions that had already run, so their later calls would be missed.
+            await client.send('Profiler.startPreciseCoverage', { callCount: false, detailed: true }, CALL_MS);
+          } catch (e) {
+            client.close();
+            throw e;
+          }
           this.targets.push({ endpoint, client });
         }
       } catch {
@@ -76,24 +86,28 @@ export class NodeInspectorCollector {
   /** Read what ran since `start`, with script text, then stop measuring. */
   async collect(): Promise<InspectorScript[]> {
     const out: InspectorScript[] = [];
-    for (const t of this.targets) {
+    const targets = this.targets;
+    this.targets = [];
+    for (const t of targets) {
       try {
-        const taken = await t.client.send('Profiler.takePreciseCoverage');
+        const taken = await t.client.send('Profiler.takePreciseCoverage', undefined, CALL_MS);
         for (const s of taken?.result ?? []) {
           if (!isServerSourceUrl(s.url)) continue;
           try {
-            const src = await t.client.send('Debugger.getScriptSource', { scriptId: s.scriptId });
+            const src = await t.client.send('Debugger.getScriptSource', { scriptId: s.scriptId }, CALL_MS);
             if (src?.scriptSource) out.push({ url: s.url, scriptId: s.scriptId, functions: s.functions, source: src.scriptSource });
           } catch {
             // the script was collected before we could read it
           }
         }
-        await t.client.send('Profiler.stopPreciseCoverage').catch(() => undefined);
+        await t.client.send('Profiler.stopPreciseCoverage', undefined, CALL_MS).catch(() => undefined);
+      } catch {
+        // one dead replica must not lose the others' data
+        this.unreachable.push(t.endpoint);
       } finally {
         t.client.close();
       }
     }
-    this.targets = [];
     return out;
   }
 

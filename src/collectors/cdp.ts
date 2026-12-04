@@ -19,6 +19,8 @@ export class CdpClient {
       if (msg.error) p.reject(new Error(`${msg.error.message ?? 'CDP error'}`));
       else p.resolve(msg.result);
     });
+    // A late socket error must not become an unhandled 'error' event.
+    ws.on('error', () => undefined);
     ws.on('close', () => {
       for (const p of this.pending.values()) p.reject(new Error('inspector connection closed'));
       this.pending.clear();
@@ -46,6 +48,10 @@ export class CdpClient {
   send(method: string, params?: Record<string, unknown>, timeoutMs = 30000): Promise<any> {
     const id = ++this.seq;
     return new Promise((resolve, reject) => {
+      if (this.ws.readyState !== WebSocket.OPEN) {
+        reject(new Error(`${method}: inspector connection is not open`));
+        return;
+      }
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`${method} timed out`));
@@ -54,7 +60,13 @@ export class CdpClient {
         resolve: (v) => (clearTimeout(timer), resolve(v)),
         reject: (e) => (clearTimeout(timer), reject(e)),
       });
-      this.ws.send(JSON.stringify({ id, method, params }));
+      try {
+        this.ws.send(JSON.stringify({ id, method, params }));
+      } catch (e) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        reject(e as Error);
+      }
     });
   }
 

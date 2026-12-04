@@ -29,7 +29,11 @@ export async function ensureTool(
   url: string,
   dest: string,
   expectedSha256: string,
-  fetchBytes: (url: string) => Promise<Buffer> = async (u) => Buffer.from(await (await fetch(u)).arrayBuffer()),
+  fetchBytes: (url: string) => Promise<Buffer> = async (u) => {
+    const r = await fetch(u, { signal: AbortSignal.timeout(60_000) });
+    if (!r.ok) throw new Error(`download of ${u} failed: HTTP ${r.status}`);
+    return Buffer.from(await r.arrayBuffer());
+  },
 ): Promise<string> {
   if (existsSync(dest) && sha256(readFileSync(dest)) === expectedSha256) return dest;
   const bytes = await fetchBytes(url);
@@ -46,6 +50,14 @@ export async function ensureTool(
 
 export function ensureJacocoCli(fetchBytes?: (url: string) => Promise<Buffer>): Promise<string> {
   return ensureTool(jacocoCliUrl(), join(toolsDir(), `jacococli-${JACOCO_VERSION}.jar`), JACOCO_CLI_SHA256, fetchBytes);
+}
+
+export class StaleClassesError extends Error {}
+
+/** Re-check the cached jar immediately before running it (the tools dir may be shared). */
+export function verifiedJar(jar: string): string {
+  if (sha256(readFileSync(jar)) !== JACOCO_CLI_SHA256) throw new Error(`${jar} no longer matches the pinned digest; refusing to run it.`);
+  return jar;
 }
 
 export function splitEndpoint(endpoint: string): { address: string; port: string } {
@@ -85,6 +97,10 @@ export async function jacocoReportXml(
   for (const d of classesDirs) args.push('--classfiles', d);
   for (const s of sourceRoots) args.push('--sourcefiles', s);
   args.push('--xml', xmlOut);
-  await exec('java', args, { timeoutMs: 120_000 });
+  const res = await exec('java', args, { timeoutMs: 120_000 });
+  // JaCoCo exits 0 but matches nothing when the classes are not the ones that ran.
+  if (/do not match with execution data|Classes in bundle .* do not match/i.test(res.stderr + res.stdout)) {
+    throw new StaleClassesError('JaCoCo classes do not match the running application (stale classesDir or image)');
+  }
   return readFileSync(xmlOut, 'utf8');
 }
