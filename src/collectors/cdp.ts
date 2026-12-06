@@ -4,6 +4,7 @@ import WebSocket from 'ws';
 export class CdpClient {
   private seq = 0;
   private readonly pending = new Map<number, { resolve(v: any): void; reject(e: Error): void }>();
+  private readonly listeners = new Map<string, Set<(params: any) => void>>();
 
   private constructor(private readonly ws: WebSocket) {
     ws.on('message', (data) => {
@@ -11,6 +12,19 @@ export class CdpClient {
       try {
         msg = JSON.parse(String(data));
       } catch {
+        return;
+      }
+      if (msg.method && msg.id === undefined) {
+        const set = this.listeners.get(String(msg.method));
+        if (set) {
+          for (const fn of set) {
+            try {
+              fn(msg.params);
+            } catch {
+              /* ignore listener error */
+            }
+          }
+        }
         return;
       }
       const p = msg.id !== undefined ? this.pending.get(msg.id) : undefined;
@@ -68,6 +82,18 @@ export class CdpClient {
         reject(e as Error);
       }
     });
+  }
+
+  onEvent(method: string, handler: (params: any) => void): () => void {
+    let set = this.listeners.get(method);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(method, set);
+    }
+    set.add(handler);
+    return () => {
+      set?.delete(handler);
+    };
   }
 
   close(): void {

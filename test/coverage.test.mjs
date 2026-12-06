@@ -4,12 +4,14 @@ import vm from 'node:vm';
 import { test } from 'node:test';
 import { transform } from 'esbuild';
 import {
+  applyPathMap,
   buildEvidence,
   buildTestBitsets,
   decodeBitset,
   encodeBitset,
   extractSourceMapRef,
   mergeEvidence,
+  mergePathMaps,
   normalizeSourcePath,
   lineStarts,
   offsetStates,
@@ -295,4 +297,56 @@ test('v8ToLines: unreportedAsUncovered marks code V8 never reported as not execu
   assert.equal(lenient.get('x.js').executable.has(5), true);
   assert.equal(lenient.get('x.js').covered.has(5), false);
   assert.equal(lenient.get('x.js').covered.has(2), true);
+});
+
+test('pathMap rewrites containerized paths (longest prefix wins) and external source maps resolve via resolveLocalPath', async () => {
+  const map = mergePathMaps({ '/app': 'services/scriptservice' }, { '/app/shared': 'packages/shared' });
+  assert.equal(applyPathMap('/app/server.ts', map), 'services/scriptservice/server.ts');
+  assert.equal(applyPathMap('file:///app/dist/../handlers/run.ts', map), 'services/scriptservice/handlers/run.ts');
+  assert.equal(applyPathMap('/app/shared/util.ts', map), 'packages/shared/util.ts');
+  assert.equal(normalizeSourcePath('file:///app/server.ts', { repoRoot: '/host/repo', pathMap: map }), 'services/scriptservice/server.ts');
+  assert.equal(normalizeSourcePath('/app/node_modules/express/index.js', { repoRoot: '/host/repo', pathMap: map }), null);
+  // Root mapping to empty string (single-service repo mounted at /src)
+  assert.equal(normalizeSourcePath('/src/Program.cs', { repoRoot: '/host/repo', pathMap: { '/src': '' } }), 'Program.cs');
+
+  // Containerized V8 script with external .js.map resolved through resolveLocalPath + pathMap
+  const ts = [
+    'export function handler(ok: boolean) {', // 1
+    '  if (ok) {', // 2
+    '    return "yes";', // 3
+    '  }', // 4
+    '  return "no";', // 5
+    '}', // 6
+  ].join('\n');
+  const { code, map: rawMap } = await transform(ts, {
+    loader: 'ts',
+    sourcemap: 'external',
+    sourcefile: '../server.ts',
+    format: 'iife',
+    globalName: 'CMod',
+  });
+  const jsWithRef = `${code}\n//# sourceMappingURL=server.js.map\n`;
+  const scriptUrl = 'file:///app/dist/server.js';
+  const session = new inspector.Session();
+  session.connect();
+  const post = (m, p) => new Promise((res, rej) => session.post(m, p, (e, r) => (e ? rej(e) : res(r))));
+  await post('Profiler.enable');
+  await post('Profiler.startPreciseCoverage', { callCount: false, detailed: true });
+  vm.runInThisContext(jsWithRef, { filename: scriptUrl });
+  globalThis.CMod.handler(true);
+  const { result: taken } = await post('Profiler.takePreciseCoverage');
+  await post('Profiler.stopPreciseCoverage');
+  session.disconnect();
+  const cov = await v8ToLines(taken.filter((s) => s.url === scriptUrl), {
+    getSource: () => jsWithRef,
+    io: {
+      resolveLocalPath: (abs) => (abs === '/app/dist/server.js.map' ? '/host/repo/services/scriptservice/dist/server.js.map' : undefined),
+      readFile: (p) => (p === '/host/repo/services/scriptservice/dist/server.js.map' ? rawMap : undefined),
+    },
+    normalize: (s) => normalizeSourcePath(s, { repoRoot: '/host/repo', pathMap: { '/app': 'services/scriptservice' } }),
+  });
+  const lc = cov.get('services/scriptservice/server.ts');
+  assert.ok(lc, `expected services/scriptservice/server.ts, got ${[...cov.keys()]}`);
+  assert.ok(lc.covered.has(3), 'return "yes" covered');
+  assert.ok(lc.executable.has(5) && !lc.covered.has(5), 'unreached return uncovered');
 });

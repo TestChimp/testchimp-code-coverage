@@ -1,4 +1,4 @@
-export { normalizeSourcePath, type NormalizePathOptions } from './paths.js';
+export { applyPathMap, mergePathMaps, normalizeSourcePath, type NormalizePathOptions } from './paths.js';
 export { extractSourceMapRef, loadSourceMap, fileUrlOf, type LoadedMap, type MapIO, type SourceMapRef } from './sourcemap.js';
 export { addLine, emptyLineCoverage, mergeCoverage, type CoverageByPath, type LineCoverage } from './lines.js';
 export { lineStarts, functionDepth, offsetStates, v8ToLines, type V8ConvertOptions, type V8Script } from './v8.js';

@@ -6,12 +6,17 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   NodeInspectorCollector,
+  buildCoveragePyRcfile,
   dotnetSnapshot,
   coveragePyReport,
+  extractContainerClasses,
+  unpackFatArchiveClasses,
   jacocoCliUrl,
   jacocoDump,
   jacocoReportXml,
   ensureTool,
+  probeNodeInspectorScripts,
+  resolveContainer,
   sha256,
   normalizeSourcePath,
   parseJacocoXml,
@@ -221,4 +226,129 @@ test('jacoco report with mismatched classes is a StaleClassesError', async () =>
 test('ensureTool surfaces an HTTP failure from the downloader', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'et-'));
   await assert.rejects(ensureTool('http://x', join(dir, 'a.jar'), 'abc', async () => { throw new Error('download failed: HTTP 503'); }), /503/);
+});
+
+test('resolveContainer handles direct names and compose:<file>:<service> selectors', async () => {
+  assert.equal(await resolveContainer('my-container'), 'my-container');
+  const calls = [];
+  const id = await resolveContainer('compose:services/docker-compose.yml:featureservice', {
+    exec: async (cmd, args) => {
+      calls.push([cmd, args]);
+      return { stdout: 'abc123def\n', stderr: '' };
+    },
+  });
+  assert.equal(id, 'abc123def');
+  assert.deepEqual(calls[0], ['docker', ['compose', '-f', 'services/docker-compose.yml', 'ps', '-q', 'featureservice']]);
+});
+
+test('unpackFatArchiveClasses & extractContainerClasses extract BOOT-INF/classes and matching BOOT-INF/lib jars', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tc-fatjar-'));
+  const stage = join(dir, 'stage');
+  mkdirSync(join(stage, 'BOOT-INF/classes/com/acme'), { recursive: true });
+  mkdirSync(join(stage, 'BOOT-INF/lib'), { recursive: true });
+  writeFileSync(join(stage, 'BOOT-INF/classes/com/acme/App.class'), Buffer.from([0xca, 0xfe, 0xba, 0xbe]));
+  writeFileSync(join(stage, 'BOOT-INF/lib/feature-ingest-1.0.jar'), 'ingest-jar-bytes');
+  writeFileSync(join(stage, 'BOOT-INF/lib/spring-core-6.0.jar'), 'spring-bytes');
+  const fatJar = join(dir, 'app.jar');
+  execFileSync('jar', ['cf', fatJar, '-C', stage, '.']);
+
+  const unpacked = unpackFatArchiveClasses(fatJar, join(dir, 'out'), ['feature-ingest-*.jar']);
+  assert.equal(unpacked.length, 2);
+  assert.ok(existsSync(join(unpacked[0], 'com/acme/App.class')), 'App.class extracted under root package');
+  assert.ok(unpacked[1].endsWith('feature-ingest-1.0.jar'), 'matching nested jar extracted');
+  assert.equal(readFileSync(unpacked[1], 'utf8'), 'ingest-jar-bytes');
+
+  // Via extractContainerClasses with mocked docker cp
+  const dest = join(dir, 'extracted');
+  const classfiles = await extractContainerClasses('my-java-c', '/app/app.jar', dest, {
+    includeJars: ['feature-ingest-*.jar'],
+    exec: async (cmd, args) => {
+      if (cmd === 'docker' && args[0] === 'cp') {
+        writeFileSync(join(args[2], 'app.jar'), readFileSync(fatJar));
+      }
+      return { stdout: '', stderr: '' };
+    },
+  });
+  assert.equal(classfiles.length, 2);
+  assert.ok(existsSync(join(classfiles[0], 'com/acme/App.class')));
+});
+
+test('dotnetSnapshot supports container docker exec + cp', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tc-dotnet-c-'));
+  const out = join(dir, 'cobertura.xml');
+  const calls = [];
+  await dotnetSnapshot('billing-sess', out, {
+    reset: true,
+    container: 'compose:billing',
+    exec: async (cmd, args) => {
+      calls.push([cmd, args]);
+      if (args[0] === 'compose') return { stdout: 'cid999\n', stderr: '' };
+      if (args[0] === 'cp') writeFileSync(args[2], '<coverage/>');
+      return { stdout: '', stderr: '' };
+    },
+  });
+  assert.equal(readFileSync(out, 'utf8'), '<coverage/>');
+  assert.equal(calls[0][0], 'docker');
+  assert.deepEqual(calls[1].slice(0, 2), ['docker', calls[1][1]]);
+  assert.ok(calls[1][1].includes('dotnet-coverage') && calls[1][1].includes('--reset'));
+});
+
+test('coveragePyReport generates [paths] coveragerc for pathMap and supports container exec', async () => {
+  const rc = buildCoveragePyRcfile('/host/repo', { '/app': 'services/ml' });
+  assert.match(rc, /\[paths\]/);
+  assert.match(rc, /\/host\/repo\/services\/ml/);
+  assert.match(rc, /\/app/);
+
+  const dir = mkdtempSync(join(tmpdir(), 'tc-py-map-'));
+  writeFileSync(join(dir, '.coverage.c1.1'), 'sqlite');
+  const outJson = join(dir, 'out', 'cov.json');
+  const seen = [];
+  await coveragePyReport(dir, outJson, {
+    repoRoot: '/host/repo',
+    pathMap: { '/app': 'services/ml' },
+    exec: async (_cmd, args) => {
+      seen.push(args);
+      if (args.includes('json')) {
+        writeFileSync(outJson, '{"files":{"/host/repo/services/ml/views.py":{"executed_lines":[3],"missing_lines":[]}}}');
+      }
+      return { stdout: '', stderr: '' };
+    },
+  });
+  assert.ok(seen[0].some((a) => a.startsWith('--rcfile=')), 'combine received --rcfile');
+  assert.ok(seen[1].some((a) => a.startsWith('--rcfile=')), 'json received --rcfile');
+});
+
+test('probeNodeInspectorScripts samples scripts non-destructively without Profiler', async () => {
+  const sent = [];
+  const handlers = new Map();
+  const fake = {
+    onEvent(m, fn) {
+      handlers.set(m, fn);
+      return () => handlers.delete(m);
+    },
+    async send(m) {
+      sent.push(m);
+      if (m === 'Debugger.enable') {
+        handlers.get('Debugger.scriptParsed')?.({ scriptId: '42', url: 'file:///app/dist/server.js' });
+        handlers.get('Debugger.scriptParsed')?.({ scriptId: '43', url: 'file:///app/node_modules/x/index.js' });
+      }
+      if (m === 'Debugger.getScriptSource') {
+        return { scriptSource: 'console.log(1);\n//# sourceMappingURL=server.js.map' };
+      }
+      return {};
+    },
+    close() {
+      this.closed = true;
+    },
+  };
+  const sampled = await probeNodeInspectorScripts('127.0.0.1:9229', {
+    settleMs: 5,
+    fetchJson: async () => [{ webSocketDebuggerUrl: 'ws://0.0.0.0:9229/abc' }],
+    connect: async () => fake,
+  });
+  assert.equal(sampled.length, 1);
+  assert.equal(sampled[0].url, 'file:///app/dist/server.js');
+  assert.match(sampled[0].source, /sourceMappingURL=server\.js\.map/);
+  assert.ok(!sent.some((m) => m.startsWith('Profiler.')), 'never touches Profiler');
+  assert.ok(fake.closed);
 });

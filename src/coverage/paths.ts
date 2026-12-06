@@ -3,6 +3,11 @@ import { posix } from 'node:path';
 export interface NormalizePathOptions {
   /** Absolute repo root. Absolute paths under it become repo-relative; others are dropped. */
   repoRoot?: string;
+  /**
+   * Container or foreign build path prefixes mapped to repo-relative prefixes (longest prefix wins),
+   * e.g. `{ "/app": "services/scriptservice", "/src": "" }`.
+   */
+  pathMap?: Record<string, string>;
   /** Compare the root case-insensitively. Automatic for Windows drive-letter paths. */
   caseInsensitive?: boolean;
 }
@@ -55,6 +60,12 @@ export function normalizeSourcePath(raw: string, opts: NormalizePathOptions = {}
 
   let root = opts.repoRoot ? opts.repoRoot.replace(/\\/g, '/').replace(/\/+$/, '') : undefined;
   if (root && /^\/[A-Za-z]:\//.test(root)) root = root.slice(1);
+  if (opts.pathMap) {
+    const mapped = applyPathMap(p, opts.pathMap, opts.caseInsensitive);
+    if (mapped !== null) {
+      p = mapped;
+    }
+  }
   const isAbs = p.startsWith('/') || DRIVE.test(p);
   if (isAbs) {
     if (!root) return null;
@@ -71,4 +82,52 @@ export function normalizeSourcePath(raw: string, opts: NormalizePathOptions = {}
   if (!p || p === '.' || p === '..' || p.startsWith('../')) return null;
   if (/(^|\/)node_modules\//.test(p)) return null;
   return p;
+}
+
+/**
+ * Rewrite `rawPath` using the longest matching prefix in `pathMap`. Returns a repo-relative path
+ * when a prefix matches, or `null` when no entry matches.
+ */
+export function applyPathMap(
+  rawPath: string,
+  pathMap: Record<string, string> | undefined,
+  caseInsensitive?: boolean,
+): string | null {
+  if (!pathMap) return null;
+  let norm = rawPath.replace(/\\/g, '/');
+  if (/^file:\/\//i.test(norm)) norm = norm.replace(/^file:\/\//i, '');
+  if (/^\/[A-Za-z]:\//.test(norm)) norm = norm.slice(1);
+  norm = posix.normalize(norm);
+  const entries = Object.entries(pathMap)
+    .map(([from, to]) => {
+      let f = from.replace(/\\/g, '/').replace(/\/+$/, '');
+      if (/^\/[A-Za-z]:\//.test(f)) f = f.slice(1);
+      if (f) f = posix.normalize(f);
+      const t = to.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+      return [f, t] as const;
+    })
+    .filter(([f]) => f.length > 0)
+    .sort((a, b) => b[0].length - a[0].length);
+  for (const [from, to] of entries) {
+    const ci = caseInsensitive ?? (DRIVE.test(norm) || DRIVE.test(from));
+    const a = ci ? norm.toLowerCase() : norm;
+    const f = ci ? from.toLowerCase() : from;
+    if (a === f) {
+      return to || '.';
+    }
+    if (a.startsWith(f + '/')) {
+      const rest = norm.slice(from.length + 1);
+      return to ? `${to}/${rest}` : rest;
+    }
+  }
+  return null;
+}
+
+/** Merge component-level and collector-level `pathMap` (collector entries override component entries). */
+export function mergePathMaps(
+  componentMap?: Record<string, string>,
+  collectorMap?: Record<string, string>,
+): Record<string, string> | undefined {
+  if (!componentMap && !collectorMap) return undefined;
+  return { ...(componentMap ?? {}), ...(collectorMap ?? {}) };
 }

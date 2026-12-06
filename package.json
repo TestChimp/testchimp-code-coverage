@@ -1,6 +1,6 @@
 {
   "name": "@testchimp/code-coverage",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0",
   "description": "Function identity, change detection and code inventory for TestChimp's E2E code coverage lens. Runs client side: no source code leaves the machine.",
   "license": "MIT",
   "author": "TestChimp",

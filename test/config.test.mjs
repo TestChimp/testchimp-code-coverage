@@ -25,8 +25,117 @@ test('valid config parses and applies defaults', () => {
   const c = parseCodeCoverageConfig(VALID);
   assert.equal(c.threshold, 50);
   assert.equal(c.useDefaultExcludes, true);
+  assert.equal(c.components[2].collectors[0].mode, 'live');
   assert.equal(c.components[3].collectors[0].mode, 'deferred');
   assert.deepEqual(c.components[0].exclude, []);
+});
+
+test('containerized collector configs parse and validate constraints', () => {
+  const cfg = parseCodeCoverageConfig({
+    schemaVersion: 1,
+    components: [
+      {
+        name: 'scriptservice',
+        language: 'typescript',
+        framework: 'express',
+        sourceRoots: ['services/scriptservice'],
+        pathMap: { '/app': 'services/scriptservice' },
+        collectors: [
+          {
+            type: 'node-inspector',
+            endpoints: ['127.0.0.1:9229'],
+            sourceMaps: { from: 'inline' },
+            pathMap: { '/app': 'services/scriptservice' },
+          },
+        ],
+      },
+      {
+        name: 'featureservice',
+        language: 'java',
+        sourceRoots: ['services/featureservice/src/main/java'],
+        collectors: [
+          {
+            type: 'jacoco-tcp',
+            endpoint: '127.0.0.1:6301',
+            container: 'compose:services/docker-compose.local-stack.yml:featureservice',
+            containerClassesPath: '/app/app.jar',
+            containerIncludeJars: ['feature-ingest-*.jar'],
+          },
+        ],
+      },
+      {
+        name: 'billing-live',
+        language: 'csharp',
+        sourceRoots: ['services/billing'],
+        collectors: [
+          {
+            type: 'dotnet-coverage',
+            mode: 'live',
+            sessionId: 'billing-sess',
+            container: 'compose:billing',
+            pathMap: { '/src': 'services/billing' },
+          },
+        ],
+      },
+      {
+        name: 'billing-deferred',
+        language: 'csharp',
+        sourceRoots: ['services/billing2'],
+        collectors: [
+          {
+            type: 'dotnet-coverage',
+            mode: 'deferred',
+            reportPath: '.testchimp/coverage/dotnet/billing/cobertura.xml',
+            pathMap: { '/src': 'services/billing2' },
+          },
+        ],
+      },
+      {
+        name: 'ml-py',
+        language: 'python',
+        sourceRoots: ['services/ml'],
+        collectors: [
+          {
+            type: 'coverage-py',
+            dataDir: '.testchimp/coverage/py/ml',
+            container: 'compose:ml',
+            containerDataDir: '/cov',
+            reportFormat: 'xml',
+            pathMap: { '/app': 'services/ml' },
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(cfg.components.length, 5);
+
+  // jacoco-tcp without classesDir and without container+containerClassesPath fails
+  assert.throws(
+    () =>
+      parseCodeCoverageConfig({
+        schemaVersion: 1,
+        components: [{ name: 'j', sourceRoots: ['src'], collectors: [{ type: 'jacoco-tcp', endpoint: '127.0.0.1:6300' }] }],
+      }),
+    ConfigError,
+  );
+  // jacoco-tcp with container alone fails
+  assert.throws(
+    () =>
+      parseCodeCoverageConfig({
+        schemaVersion: 1,
+        components: [{ name: 'j', sourceRoots: ['src'], collectors: [{ type: 'jacoco-tcp', endpoint: '127.0.0.1:6300', container: 'c' }] }],
+      }),
+    ConfigError,
+  );
+  // dotnet-coverage deferred without reportPath fails
+  assert.throws(
+    () =>
+      parseCodeCoverageConfig({
+        schemaVersion: 1,
+        components: [{ name: 'd', sourceRoots: ['src'], collectors: [{ type: 'dotnet-coverage', mode: 'deferred' }] }],
+      }),
+    ConfigError,
+  );
 });
 
 test('invalid configs produce readable errors', () => {

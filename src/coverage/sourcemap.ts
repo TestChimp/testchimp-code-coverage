@@ -35,6 +35,11 @@ export interface MapIO {
   readFile(absPath: string): string | undefined;
   /** Fetch text from an http(s) URL (served source maps). Optional. */
   fetchText?(url: string): Promise<string | undefined>;
+  /**
+   * Optional path translator for external source maps of containerized scripts: converts a container
+   * script/map path (e.g. `/app/dist/server.js.map`) to a host filesystem path where `readFile` can find it.
+   */
+  resolveLocalPath?(absPath: string): string | undefined;
 }
 
 /** Resolve a script URL (file:// or http(s)://) to the source map JSON, or null. */
@@ -54,7 +59,8 @@ export async function loadSourceMap(scriptUrl: string, source: string, io: MapIO
     return text ? { json: JSON.parse(text), mapUrl: url } : null;
   }
   const abs = r.startsWith('file://') ? fileURLToPath(r) : resolve(dirname(scriptPath), r);
-  const text = io.readFile(abs);
+  const localAbs = io.resolveLocalPath ? io.resolveLocalPath(abs) ?? abs : abs;
+  const text = io.readFile(localAbs) ?? (localAbs !== abs ? io.readFile(abs) : undefined);
   return text ? { json: JSON.parse(text), mapUrl: abs } : null;
 }
 

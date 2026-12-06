@@ -120,3 +120,72 @@ export class NodeInspectorCollector {
     this.targets = [];
   }
 }
+
+export interface SampledInspectorScript {
+  url: string;
+  scriptId: string;
+  source?: string;
+}
+
+/**
+ * Non-destructive inspector check for `coverage doctor`: connects briefly with `Debugger.enable` (never touches
+ * `Profiler`), collects `Debugger.scriptParsed` events, fetches `scriptSource` for a handful of server scripts,
+ * and disconnects cleanly.
+ */
+export async function probeNodeInspectorScripts(
+  endpoint: string,
+  opts: {
+    fetchJson?: FetchJson;
+    connect?: (url: string) => Promise<CdpClient>;
+    maxSources?: number;
+    settleMs?: number;
+  } = {},
+): Promise<SampledInspectorScript[]> {
+  const { host, port } = split(endpoint);
+  const fetchJson = opts.fetchJson ?? defaultFetchJson;
+  const connect = opts.connect ?? ((u: string) => CdpClient.connect(u));
+  const maxSources = opts.maxSources ?? 8;
+  const settleMs = opts.settleMs ?? 150;
+  const list: any[] = await fetchJson(`http://${host}:${port}/json/list`);
+  const seen = new Map<string, { url: string; scriptId: string }>();
+  const out: SampledInspectorScript[] = [];
+
+  for (const t of list) {
+    if (!t.webSocketDebuggerUrl) continue;
+    const wsUrl = String(t.webSocketDebuggerUrl).replace(/^ws:\/\/[^/]+/, `ws://${host}:${port}`);
+    const client = await connect(wsUrl);
+    try {
+      const removeListener = client.onEvent?.('Debugger.scriptParsed', (params: any) => {
+        const url = typeof params?.url === 'string' ? params.url : '';
+        const scriptId = typeof params?.scriptId === 'string' ? params.scriptId : '';
+        if (scriptId && isServerSourceUrl(url) && !seen.has(url)) {
+          seen.set(url, { url, scriptId });
+        }
+      });
+      await client.send('Debugger.enable', undefined, CALL_MS);
+      if (settleMs > 0) await new Promise((r) => setTimeout(r, settleMs));
+      removeListener?.();
+      let fetched = 0;
+      for (const entry of seen.values()) {
+        if (out.some((x) => x.url === entry.url)) continue;
+        let source: string | undefined;
+        if (fetched < maxSources) {
+          try {
+            const src = await client.send('Debugger.getScriptSource', { scriptId: entry.scriptId }, CALL_MS);
+            if (typeof src?.scriptSource === 'string') {
+              source = src.scriptSource;
+              fetched++;
+            }
+          } catch {
+            /* ignore transient script collect */
+          }
+        }
+        out.push({ url: entry.url, scriptId: entry.scriptId, source });
+      }
+      await client.send('Debugger.disable', undefined, CALL_MS).catch(() => undefined);
+    } finally {
+      client.close();
+    }
+  }
+  return out;
+}

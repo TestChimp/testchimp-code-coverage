@@ -17,7 +17,58 @@ const sourceMapsSchema = z.discriminatedUnion('from', [
   z.object({ from: z.literal('disk'), dir: z.string().min(1) }),
 ]);
 
-const base = { buildSha: buildShaSchema.optional() };
+const pathMapSchema = z.record(z.string().min(1), z.string());
+
+const base = {
+  buildSha: buildShaSchema.optional(),
+  pathMap: pathMapSchema.optional(),
+};
+
+const jacocoCollectorSchema = z
+  .object({
+    type: z.literal('jacoco-tcp'),
+    endpoint: z.string().min(1),
+    classesDir: z.string().min(1).optional(),
+    container: z.string().min(1).optional(),
+    containerClassesPath: z.string().min(1).optional(),
+    containerIncludeJars: z.array(z.string().min(1)).optional(),
+    ...base,
+  })
+  .superRefine((val, ctx) => {
+    const hasHost = !!val.classesDir;
+    const hasContainer = !!(val.container && val.containerClassesPath);
+    if (!hasHost && !hasContainer) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'jacoco-tcp needs "classesDir" or both "container" and "containerClassesPath"',
+      });
+    }
+    if ((val.container && !val.containerClassesPath) || (!val.container && val.containerClassesPath)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'jacoco-tcp "container" and "containerClassesPath" must be set together',
+      });
+    }
+  });
+
+const dotnetCollectorSchema = z
+  .object({
+    type: z.literal('dotnet-coverage'),
+    mode: z.enum(['live', 'deferred']).default('live'),
+    sessionId: z.string().min(1).optional(),
+    container: z.string().min(1).optional(),
+    reportPath: z.string().min(1).optional(),
+    ...base,
+  })
+  .superRefine((val, ctx) => {
+    if (val.mode === 'deferred') {
+      if (!val.reportPath) {
+        ctx.addIssue({ code: 'custom', message: 'dotnet-coverage mode "deferred" needs "reportPath"' });
+      }
+    } else if (!val.sessionId) {
+      ctx.addIssue({ code: 'custom', message: 'dotnet-coverage mode "live" needs "sessionId"' });
+    }
+  });
 
 export const collectorSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('browser'), sourceMaps: sourceMapsSchema.optional(), ...base }),
@@ -27,12 +78,15 @@ export const collectorSchema = z.discriminatedUnion('type', [
     sourceMaps: sourceMapsSchema.optional(),
     ...base,
   }),
-  z.object({ type: z.literal('jacoco-tcp'), endpoint: z.string().min(1), classesDir: z.string().min(1), ...base }),
-  z.object({ type: z.literal('dotnet-coverage'), sessionId: z.string().min(1), ...base }),
+  jacocoCollectorSchema,
+  dotnetCollectorSchema,
   z.object({
     type: z.literal('coverage-py'),
     mode: z.literal('deferred').default('deferred'),
     dataDir: z.string().min(1),
+    container: z.string().min(1).optional(),
+    containerDataDir: z.string().min(1).optional(),
+    reportFormat: z.enum(['json', 'xml']).optional(),
     ...base,
   }),
 ]);
@@ -43,6 +97,7 @@ export const componentSchema = z.object({
   framework: z.enum(['next', 'react', 'angular', 'node', 'express', 'nest', 'spring', 'django', 'fastapi', 'flask', 'aspnet']).optional(),
   sourceRoots: z.array(z.string()).min(1),
   exclude: z.array(z.string()).default([]),
+  pathMap: pathMapSchema.optional(),
   collectors: z.array(collectorSchema).default([]),
 });
 
