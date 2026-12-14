@@ -158,6 +158,17 @@ test('go: generated and test files', async () => {
   assert.equal(scope('vendor/x/y.go'), null);
   assert.equal(scope('svc/testdata/fixture.go'), null);
   assert.ok(scope('svc/a.go'));
+  assert.equal(scope('pkg/testdata/z.go'), null);
+  // vendor/ and testdata/ are excluded for Go only: other languages use them as package names
+  for (const p of [
+    'src/main/java/com/acme/vendor/VendorService.java',
+    'app/vendor/views.py',
+    'src/features/vendor/api.ts',
+    'src/testdata/seed.py',
+    'src/main/java/com/acme/testdata/Seed.java',
+  ]) {
+    assert.ok(scope(p), `${p} should stay in scope`);
+  }
 });
 
 test('go: package import path', () => {
