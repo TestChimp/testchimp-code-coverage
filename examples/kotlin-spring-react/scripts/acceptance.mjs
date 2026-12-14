@@ -41,8 +41,8 @@ function stageExample() {
 
 // The JaCoCo agent is not downloaded by @testchimp/code-coverage (only the report CLI is), so fetch the pinned jar
 // once into tools/ (git-ignored) and check its digest.
-const AGENT_VERSION = '0.8.12';
-const AGENT_SHA256 = '115e8e6e6593ca3a9892dfef695df4d487c706e59e71e64dc0ab95716ee02622';
+const AGENT_VERSION = '0.8.14';
+const AGENT_SHA256 = '3fb76eea65f81bd9415202bab34b6571728841dff1ab8e6bbe81adc2e299face';
 function ensureAgent() {
   const jar = path.join(here, 'tools', `org.jacoco.agent-${AGENT_VERSION}-runtime.jar`);
   const digest = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');

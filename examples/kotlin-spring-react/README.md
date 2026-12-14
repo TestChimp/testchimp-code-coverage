@@ -13,7 +13,7 @@ Ports: the app listens on 4313, the JaCoCo agent on 7779. The other examples use
 
 ## Run the acceptance test
 
-`npm test` stages the example into a scratch git repository (coverage reads git objects, and the repo root is the git top level), starts `scripts/fake-ingest.mjs`, downloads the JaCoCo agent 0.8.12 into `tools/` (git-ignored, sha256 checked), builds the jar (retrying when Maven Central answers 429), then:
+`npm test` stages the example into a scratch git repository (coverage reads git objects, and the repo root is the git top level), starts `scripts/fake-ingest.mjs`, downloads the JaCoCo agent 0.8.14 into `tools/` (git-ignored, sha256 checked), builds the jar (retrying when Maven Central answers 429), then:
 
 1. runs `testchimp coverage release-scan --first-release`, and
 2. runs the Playwright test against the app running under the agent.
@@ -27,7 +27,7 @@ It then checks the captured uploads:
 
 Set `KEEP_STAGE=1` to keep the scratch directory and the `ingest-log.jsonl` it captured. Set `TC_GRADLE_ARGS` for extra Gradle flags, for example `-Porg.gradle.java.installations.paths=/usr/lib/jvm/java-17-openjdk-amd64` when JDK 17 is not your default JDK.
 
-Needs Node 20 or later and JDK 17. The report CLI (JaCoCo 0.8.14) is downloaded by `@testchimp/code-coverage` into `~/.testchimp/tools` and checked against a pinned digest.
+Needs Node 20 or later and JDK 17. The report CLI is downloaded by `@testchimp/code-coverage` into `~/.testchimp/tools` and checked against a pinned digest.
 
 ## Run it before the packages are published
 
@@ -52,4 +52,4 @@ Once the packages are released, `npm install && npm test` is enough. This is wha
 TESTCHIMP_API_KEY=... TESTCHIMP_PROJECT_ID=... TESTCHIMP_CODE_COVERAGE=1 TESTCHIMP_RELEASE=v1 npm run e2e
 ```
 
-Point `TESTCHIMP_INGRESS_URL=http://127.0.0.1:4399` at `node scripts/fake-ingest.mjs 4399` to see what gets uploaded without an account. `npm run e2e` needs the agent jar at `tools/org.jacoco.agent-0.8.12-runtime.jar` (or `TC_JACOCO_AGENT`).
+Point `TESTCHIMP_INGRESS_URL=http://127.0.0.1:4399` at `node scripts/fake-ingest.mjs 4399` to see what gets uploaded without an account. `npm run e2e` needs the agent jar at `tools/org.jacoco.agent-0.8.14-runtime.jar` (or `TC_JACOCO_AGENT`).

@@ -4,7 +4,7 @@ import { defineConfig } from '@playwright/test';
 // counters over this loopback port, once per test batch.
 const JACOCO_PORT = 7779;
 // scripts/acceptance.mjs downloads the pinned agent jar to tools/ and passes its path in TC_JACOCO_AGENT.
-const agent = process.env.TC_JACOCO_AGENT || 'tools/org.jacoco.agent-0.8.12-runtime.jar';
+const agent = process.env.TC_JACOCO_AGENT || 'tools/org.jacoco.agent-0.8.14-runtime.jar';
 // Extra Gradle flags, for example -Porg.gradle.java.installations.paths=<jdk 17 home> when JDK 17 is not the default.
 const gradleArgs = process.env.TC_GRADLE_ARGS || '';
 

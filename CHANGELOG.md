@@ -9,7 +9,7 @@
 
 ### Changed
 
-- The pinned JaCoCo report CLI is now 0.8.14 (was 0.8.12). It credits executed Kotlin `inline` functions, which 0.8.12 always reported as not executed, and reads class files from Java 24 and later, which 0.8.12 rejects. The JaCoCo agent you run is unchanged (0.8.12 or newer); `jacocoAgentUrl` still points at 0.8.12 and the new `JACOCO_AGENT_VERSION` constant names it.
+- JaCoCo is now 0.8.14 for both the report CLI and the agent (the CLI was 0.8.12 and the agent documented as 0.8.12). The pinned report CLI credits executed Kotlin `inline` functions, which 0.8.12 always reported as not executed, and reads class files from Java 24 and later, which 0.8.12 rejects. `JACOCO_AGENT_VERSION` is now `0.8.14` and `jacocoAgentUrl` points at the 0.8.14 runtime jar. The library still never downloads the agent; run it with the same version as the report CLI.
 
 ### Notes
 

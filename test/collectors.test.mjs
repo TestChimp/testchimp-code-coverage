@@ -44,7 +44,7 @@ import { createServer } from 'node:http';
 import { rmSync } from 'node:fs';
 
 const JAC_DIR = '/tmp/jac';
-const haveJacoco = existsSync(join(JAC_DIR, 'org.jacoco.cli-0.8.14-nodeps.jar')) && existsSync(join(JAC_DIR, 'org.jacoco.agent-0.8.12-runtime.jar'));
+const haveJacoco = existsSync(join(JAC_DIR, 'org.jacoco.cli-0.8.14-nodeps.jar')) && existsSync(join(JAC_DIR, 'org.jacoco.agent-0.8.14-runtime.jar'));
 
 function waitFor(child, re, ms = 15000) {
   return new Promise((resolve, reject) => {
@@ -124,12 +124,13 @@ test('tools: a download with the wrong digest is refused and not kept', async ()
   assert.match(jacocoCliUrl(), /org\.jacoco\.cli-0\.8\.14-nodeps\.jar$/);
 });
 
-test('jacoco pin is 0.8.14 with its digest, and the agent url stays 0.8.12', () => {
+test('jacoco pin is 0.8.14 with its digest, and the agent version matches it', () => {
   assert.equal(JACOCO_VERSION, '0.8.14');
   assert.equal(JACOCO_CLI_SHA256, '811c7f8c6b358c5d68a8973cfa867f6892be7a671b697a4b13c4b447e6daf75c');
   assert.match(jacocoCliUrl(), /\/org\.jacoco\.cli\/0\.8\.14\/org\.jacoco\.cli-0\.8\.14-nodeps\.jar$/);
-  assert.equal(JACOCO_AGENT_VERSION, '0.8.12');
-  assert.match(jacocoAgentUrl(), /\/org\.jacoco\.agent\/0\.8\.12\/org\.jacoco\.agent-0\.8\.12-runtime\.jar$/);
+  assert.equal(JACOCO_AGENT_VERSION, '0.8.14');
+  assert.equal(JACOCO_AGENT_VERSION, JACOCO_VERSION);
+  assert.match(jacocoAgentUrl(), /\/org\.jacoco\.agent\/0\.8\.14\/org\.jacoco\.agent-0\.8\.14-runtime\.jar$/);
 });
 
 test('jacoco: dump command line, and a helpful error when the agent is not there', async () => {
@@ -166,7 +167,7 @@ test('jacoco: live agent over TCP, with reset', { skip: !haveJacoco && 'jacoco j
   execFileSync('javac', ['-d', join(dir, 'classes'), join(dir, 'src/main/java/demo/Calc.java')]);
   const port = 6300 + Math.floor(Math.random() * 500);
   const child = spawn('java', [
-    `-javaagent:${JAC_DIR}/org.jacoco.agent-0.8.12-runtime.jar=output=tcpserver,address=127.0.0.1,port=${port},includes=demo.*`,
+    `-javaagent:${JAC_DIR}/org.jacoco.agent-0.8.14-runtime.jar=output=tcpserver,address=127.0.0.1,port=${port},includes=demo.*`,
     '-cp', join(dir, 'classes'), 'demo.Calc',
   ], { stdio: ['pipe', 'pipe', 'pipe'] });
   t.after(() => child.kill());
