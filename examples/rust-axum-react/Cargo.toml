@@ -1,0 +1,12 @@
+[package]
+name = "rust-axum-react"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+axum = "=0.7.9"
+tokio = { version = "=1.54.2", features = ["rt-multi-thread", "macros", "net", "signal", "fs"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+# The TestChimp cover helper. It does nothing unless TESTCHIMP_COVER_ADDR is set.
+testchimp-cover = "=0.1.0"
