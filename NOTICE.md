@@ -9,5 +9,6 @@ This package bundles WebAssembly grammars copied from the following npm packages
 | Java | `tree-sitter-java` |
 | Python | `tree-sitter-python` |
 | C# | `tree-sitter-c-sharp` |
+| Go | `tree-sitter-go` |
 
 Parsing runs on `web-tree-sitter` (MIT). See each package for its full licence text.

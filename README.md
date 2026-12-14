@@ -6,7 +6,7 @@ This package does the source-code work (parsing, function identity, change sets)
 
 ## What it does
 
-- Finds functions in **TypeScript / TSX / JavaScript (React, Next.js, Node, Angular), Java, Python and C#** using tree-sitter.
+- Finds functions in **TypeScript / TSX / JavaScript (React, Next.js, Node, Angular), Java, Python, C# and Go** using tree-sitter.
 - Gives each function a stable `functionId` (path + normalised signature) and a `bodyHash` (normalised token stream, so formatting, comments and trailing commas do not count as changes).
 - Computes the **release change set** between two git commits, reading git objects only (never the working tree): `NEW`, `MODIFIED`, `MOVED`, `SIGNATURE_CHANGED`, plus deleted functions. With no prior release, every function is `NEW`.
 - Caches scans per blob SHA in `~/.testchimp/cache/code-inventory/` (override with `TESTCHIMP_CODE_COVERAGE_CACHE`).
@@ -29,7 +29,16 @@ Closures, lambdas and hooks roll into their enclosing function. Class and module
 }
 ```
 
-Tests, `node_modules`, build output and `.d.ts` files are excluded by default.
+Tests, `node_modules`, build output and `.d.ts` files are excluded by default. For Go, `*_test.go`, `vendor/`, `testdata/` and generated files (`// Code generated ... DO NOT EDIT.`) are excluded too.
+
+A Go component uses the `go-cover` collector. Live mode reads a running server through the [`testchimp-go-cover`](https://github.com/TestChimp/testchimp-go-cover) helper, and needs the server built with `go build -cover -covermode=atomic -coverpkg=<module>/...`:
+
+```json
+{ "name": "api", "language": "go", "sourceRoots": ["server"],
+  "collectors": [{ "type": "go-cover", "mode": "live", "endpoint": "127.0.0.1:7777" }] }
+```
+
+Live mode zeroes counters on reset, so `init()` and startup code do not show as covered. Deferred mode (`"mode": "deferred"` with `coverDir`) needs no helper but the server must exit cleanly. See the [Go collector docs](https://testchimp.io/docs/coverage/code-coverage/collectors/#go).
 
 ## CLI (debugging)
 
