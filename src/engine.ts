@@ -54,6 +54,13 @@ export interface UnitSpec {
    * separate body (bodyStartRel 0); left undefined, the engine looks for a `body` field.
    */
   bodyRow?: number | null;
+  /**
+   * Order-independent text that tells apart units whose signatures collide (the erased-away part of
+   * the identity: nullability, generic arguments, receiver, `@JvmName`). Used only for a colliding
+   * signature, as `signature@discriminator`; the `#2` ordinal then applies only to units that are
+   * still identical. Never changes a non-colliding signature.
+   */
+  discriminator?: string;
 }
 
 export type Classification =
@@ -131,6 +138,7 @@ export function runEngine(root: Node, spec: LangSpec): RawUnit[] {
   const excluded = new Set<number>();
   const statements: Node[] = [];
   const units: RawUnit[] = [];
+  const discriminators = new Map<RawUnit, string>();
   const filePackage = spec.packageOf?.(root) ?? null;
 
   function isTrailingComma(n: Node): boolean {
@@ -213,7 +221,7 @@ export function runEngine(root: Node, spec: LangSpec): RawUnit[] {
           : findBodyRow(rangeNodes);
     const bodyStartRel = bodyRow === null ? 0 : Math.max(0, Math.min(bodyRow, end) - start);
     const codeRelLines = [...rows].filter((r) => r >= start && r <= end).map((r) => r - start).sort((a, b) => a - b);
-    units.push({
+    const unit: RawUnit = {
       signature,
       name,
       kind,
@@ -223,13 +231,16 @@ export function runEngine(root: Node, spec: LangSpec): RawUnit[] {
       bodyStartRel,
       bodyHash: hashTokens(tokens),
       packageName: ns ?? filePackage,
-    });
+    };
+    units.push(unit);
+    return unit;
   }
 
   function addUnit(u: UnitSpec, ctx: Ctx) {
     const qual = [...ctx.chain, u.name].join('.');
     const signature = u.params === null ? qual : `${qual}(${u.params})`;
-    pushUnit(signature, qual, u.kind, u.hashNodes, ctx.ns, u.hashNodes, u.bodyRow);
+    const unit = pushUnit(signature, qual, u.kind, u.hashNodes, ctx.ns, u.hashNodes, u.bodyRow);
+    if (u.discriminator) discriminators.set(unit, u.discriminator);
     for (const n of u.hashNodes) placeholders.set(n.id, signature);
   }
 
@@ -309,7 +320,17 @@ export function runEngine(root: Node, spec: LangSpec): RawUnit[] {
   );
   if (pureStatements.length) pushUnit('<module>', '<module>', 'module', pureStatements, null, [root]);
 
-  // Collisions: identical signatures in one file get #2, #3 by source order.
+  // Collisions: units with an order-independent discriminator take it first, so reordering
+  // declarations never swaps ids. Whatever still collides gets #2, #3 by source order.
+  const bySig = new Map<string, RawUnit[]>();
+  for (const u of units) bySig.set(u.signature, [...(bySig.get(u.signature) ?? []), u]);
+  for (const group of bySig.values()) {
+    if (group.length < 2) continue;
+    for (const u of group) {
+      const d = discriminators.get(u);
+      if (d) u.signature = `${u.signature}@${d}`;
+    }
+  }
   const seen = new Map<string, number>();
   for (const u of units.sort((a, b) => a.startLine - b.startLine || a.signature.localeCompare(b.signature))) {
     const n = (seen.get(u.signature) ?? 0) + 1;

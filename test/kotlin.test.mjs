@@ -358,28 +358,179 @@ fun c(x: Int) =
   assert.equal((await unitBy('A.kt', src, 'c(Int)')).bodyStartRel, 0);
 });
 
-test('kotlin: same-signature overloads take #2 by source order and stay stable on reorder of other members', async () => {
+/** Every unit of `src` keyed by its body text marker, so units are matched by content, not position. */
+async function byMarker(src, markers) {
+  const inv = await scan('A.kt', src);
+  const out = {};
+  for (const m of markers) {
+    const hits = inv.units.filter((u) => src.split('\n').slice(u.startLine - 1, u.endLine).join('\n').includes(m));
+    assert.equal(hits.length, 1, `marker ${m} matched ${hits.length} units`);
+    out[m] = hits[0];
+  }
+  return out;
+}
+
+async function assertReorderStable(a, b, markers) {
+  const ua = await byMarker(a, markers);
+  const ub = await byMarker(b, markers);
+  for (const m of markers) {
+    assert.equal(ua[m].signature, ub[m].signature, `signature of ${m} changed on reorder`);
+    assert.equal(ua[m].functionId, ub[m].functionId, `functionId of ${m} changed on reorder`);
+    assert.equal(ua[m].bodyHash, ub[m].bodyHash, `bodyHash of ${m} changed on reorder`);
+  }
+  assert.notEqual(ua[markers[0]].functionId, ua[markers[1]].functionId);
+}
+
+test('kotlin: nullability overloads (@JvmName) take an order-independent discriminator and survive a swap', async () => {
+  const a = `package p
+
+class C {
+    @JvmName("gNullable")
+    fun g(a: String?) {
+        println(2)
+    }
+
+    fun g(a: String) {
+        println(1)
+    }
+
+    fun other() = 3
+}
+`;
+  const b = `package p
+
+class C {
+    fun g(a: String) {
+        println(1)
+    }
+
+    fun other() = 3
+
+    @JvmName("gNullable")
+    fun g(a: String?) {
+        println(2)
+    }
+}
+`;
+  await assertSigs('A.kt', a, [
+    'method C.g(String)@(String?);gNullable',
+    'method C.g(String)@(String)',
+    'method C.other()',
+  ]);
+  await assertReorderStable(a, b, ['println(2)', 'println(1)']);
+});
+
+test('kotlin: generic overloads and generic extensions survive a swap', async () => {
+  const a = `package p
+
+import kotlin.collections.List
+
+class C {
+    @JvmName("sumInts")
+    fun sum(xs: List<Int>): Int = 1
+
+    @JvmName("sumStrings")
+    fun sum(xs: List<String>): Int = 2
+}
+
+@JvmName("headInts")
+fun List<Int>.head(): Int = 3
+
+@JvmName("headStrings")
+fun List<String>.head(): Int = 4
+`;
+  const b = `package p
+
+import kotlin.collections.List
+
+@JvmName("headStrings")
+fun List<String>.head(): Int = 4
+
+class C {
+    @JvmName("sumStrings")
+    fun sum(xs: List<String>): Int = 2
+
+    @JvmName("sumInts")
+    fun sum(xs: List<Int>): Int = 1
+}
+
+@JvmName("headInts")
+fun List<Int>.head(): Int = 3
+`;
+  await assertSigs('A.kt', a, [
+    'method C.sum(List)@(List<Int>);sumInts',
+    'method C.sum(List)@(List<String>);sumStrings',
+    'function List.head()@List<Int>.();headInts',
+    'function List.head()@List<String>.();headStrings',
+  ]);
+  await assertReorderStable(a, b, ['= 1', '= 2']);
+  await assertReorderStable(a, b, ['= 3', '= 4']);
+});
+
+test('kotlin: member and extension with the same rendered name survive a swap', async () => {
+  const a = `package p
+
+class C {
+    fun h(): Int = 1
+}
+
+fun C.h(): Int = 2
+`;
+  const b = `package p
+
+fun C.h(): Int = 2
+
+class C {
+    fun h(): Int = 1
+}
+`;
+  await assertSigs('A.kt', a, ['method C.h()@()', 'function C.h()@C.()']);
+  await assertReorderStable(a, b, ['= 1', '= 2']);
+});
+
+test('kotlin: constructors that differ only by nullability survive a swap', async () => {
+  const a = `package p
+
+class K {
+    constructor(a: String?) {
+        println(1)
+    }
+
+    constructor(a: String) {
+        println(2)
+    }
+}
+`;
+  const b = `package p
+
+class K {
+    constructor(a: String) {
+        println(2)
+    }
+
+    constructor(a: String?) {
+        println(1)
+    }
+}
+`;
+  await assertReorderStable(a, b, ['println(1)', 'println(2)']);
+});
+
+test('kotlin: truly indistinguishable duplicates still fall back to #2 by source order', async () => {
   const src = `package p
 
-class A {
-    fun f(x: Int?) = 1
-    fun f(x: Int) = 2
-    fun g() = 3
-}
-`;
-  await assertSigs('A.kt', src, ['method A.f(Int)', 'method A.f(Int)#2', 'method A.g()']);
-  const moved = `package p
+fun f(a: Int) = 1
 
-class A {
-    fun g() = 3
-    fun f(x: Int?) = 1
-    fun f(x: Int) = 2
-}
+fun f(a: Int) = 2
 `;
-  const a = await unitBy('A.kt', src, 'A.f(Int)');
-  const b = await unitBy('A.kt', moved, 'A.f(Int)');
-  assert.equal(a.functionId, b.functionId);
-  assert.equal(a.bodyHash, b.bodyHash);
+  await assertSigs('A.kt', src, ['function f(Int)@(Int)', 'function f(Int)@(Int)#2']);
+});
+
+test('kotlin: non-colliding signatures carry no discriminator', async () => {
+  await assertSigs('A.kt', `package p\n\nclass A {\n    fun f(x: Int?) = 1\n    fun g(x: List<String>) = 2\n}\n`, [
+    'method A.f(Int)',
+    'method A.g(List)',
+  ]);
 });
 
 test('kotlin: nested and generic containers, generic-qualified types', async () => {

@@ -51,28 +51,43 @@ function isComment(n: Node): boolean {
 }
 
 /** Type text: `?`, generic arguments, annotations and whitespace removed. */
-export function renderKotlinType(n: Node | null): string {
+export function renderKotlinType(n: Node | null, raw = false): string {
   if (!n) return '?';
   switch (n.type) {
     case 'nullable_type':
     case 'parenthesized_type': {
       const inner = kids(n).filter((c) => !isComment(c) && c.type !== 'type_modifiers');
-      return renderKotlinType(inner[inner.length - 1] ?? null);
+      const t = renderKotlinType(inner[inner.length - 1] ?? null, raw);
+      if (!raw) return t;
+      return n.type === 'nullable_type' ? `${t}?` : `(${t})`;
     }
-    case 'user_type':
-      return kids(n)
+    case 'user_type': {
+      const base = kids(n)
         .filter((c) => c.type === 'identifier')
         .map((c) => unquote(c.text))
         .join('.');
+      const args = kids(n).find((c) => c.type === 'type_arguments');
+      if (!raw || !args) return base;
+      const rendered = kids(args)
+        .filter((c) => !isComment(c))
+        .map((p) => {
+          if (p.type !== 'type_projection') return renderKotlinType(p, true);
+          const parts = kids(p).filter((c) => !isComment(c));
+          const t = parts.find((c) => c.type !== 'variance_modifier');
+          const v = parts.find((c) => c.type === 'variance_modifier');
+          return t ? `${v ? `${v.text} ` : ''}${renderKotlinType(t, true)}` : '*';
+        });
+      return `${base}<${rendered.join(',')}>`;
+    }
     case 'function_type': {
       const parts = kids(n).filter((c) => !isComment(c) && c.type !== 'type_modifiers');
       const pi = parts.findIndex((c) => c.type === 'function_type_parameters');
       if (pi < 0) break;
-      const receiver = pi > 0 ? renderKotlinType(parts[pi - 1]) : '';
+      const receiver = pi > 0 ? renderKotlinType(parts[pi - 1], raw) : '';
       const params = kids(parts[pi])
         .filter((c) => !isComment(c))
-        .map((p) => (p.type === 'parameter' ? renderKotlinType(lastType(p)) : renderKotlinType(p)));
-      const ret = renderKotlinType(parts[pi + 1] ?? null);
+        .map((p) => (p.type === 'parameter' ? renderKotlinType(lastType(p), raw) : renderKotlinType(p, raw)));
+      const ret = renderKotlinType(parts[pi + 1] ?? null, raw);
       return `${receiver ? `${receiver}.` : ''}(${params.join(',')})->${ret}`;
     }
   }
@@ -84,14 +99,14 @@ function lastType(p: Node): Node | null {
   return ts[ts.length - 1] ?? null;
 }
 
-function renderParams(list: Node | null): string {
+function renderParams(list: Node | null, raw = false): string {
   const out: string[] = [];
   let vararg = false;
   for (const c of kids(list)) {
     if (c.type === 'parameter_modifiers') {
       if (kids(c).some((m) => m.type === 'parameter_modifier' && m.text === 'vararg')) vararg = true;
     } else if (c.type === 'parameter') {
-      out.push(renderKotlinType(lastType(c)) + (vararg ? '[]' : ''));
+      out.push(renderKotlinType(lastType(c), raw) + (vararg ? '[]' : ''));
       vararg = false;
     }
     // anything else is a default value expression (a sibling of its parameter) or a comment
@@ -114,6 +129,24 @@ function bodyRowOf(body: Node | undefined): number | null {
   return first?.type === 'block' ? first.startPosition.row : null;
 }
 
+/**
+ * Grammar quirk: an annotation with arguments before some top-level declarations parses as a
+ * separate `annotated_expression` statement just before the (then unannotated) declaration.
+ */
+function detachedAnnotation(node: Node): Node | null {
+  let prev = node.previousSibling;
+  while (prev && isComment(prev)) prev = prev.previousSibling;
+  return prev?.type === 'annotated_expression' ? prev : null;
+}
+
+/** The `@JvmName("x")` value on a declaration, or null. */
+function jvmNameOf(node: Node): string | null {
+  const mods = kids(node).find((c) => c.type === 'modifiers');
+  const loose = detachedAnnotation(node)?.text ?? '';
+  const m = /@(?:\w+:)?JvmName\(\s*(?:name\s*=\s*)?"([^"]*)"/.exec(`${mods?.text ?? ''} ${loose}`);
+  return m ? m[1] : null;
+}
+
 function functionUnit(node: Node, ctx: Ctx): UnitSpec | null {
   const body = kids(node).find((c) => c.type === 'function_body');
   const nameNode = node.childForFieldName('name');
@@ -124,12 +157,19 @@ function functionUnit(node: Node, ctx: Ctx): UnitSpec | null {
     if (!NOT_A_RECEIVER.has(c.type)) receiver = c;
   }
   const name = unquote(nameNode.text);
+  const paramList = kids(node).find((c) => c.type === 'function_value_parameters') ?? null;
+  const jvmName = jvmNameOf(node);
+  const detached = detachedAnnotation(node);
   return {
     name: receiver ? `${renderKotlinType(receiver)}.${name}` : name,
-    params: renderParams(kids(node).find((c) => c.type === 'function_value_parameters') ?? null),
+    params: renderParams(paramList),
     kind: ctx.mode === 'class' ? 'method' : 'function',
-    hashNodes: [node],
+    // a detached annotation belongs to the unit, so the hash does not depend on how it parsed
+    hashNodes: detached ? [detached, node] : [node],
     bodyRow: bodyRowOf(body),
+    // what the signature erased: receiver and parameter types with nullability and generic
+    // arguments, plus the @JvmName value. Applied only when two signatures collide.
+    discriminator: `${receiver ? `${renderKotlinType(receiver, true)}.` : ''}(${renderParams(paramList, true)})${jvmName ? `;${jvmName}` : ''}`,
   };
 }
 
@@ -188,6 +228,7 @@ function classify(node: Node, ctx: Ctx): Classification | null {
       return { t: 'exclude' };
     case 'package_header':
     case 'import':
+    case 'annotated_expression': // see jvmNameOf: a detached annotation, not module code
     case 'file_annotation':
     case 'type_alias':
       return { t: 'exclude' };
@@ -208,6 +249,7 @@ function classify(node: Node, ctx: Ctx): Classification | null {
           {
             name: '<init>',
             params: renderParams(kids(node).find((c) => c.type === 'function_value_parameters') ?? null),
+            discriminator: `(${renderParams(kids(node).find((c) => c.type === 'function_value_parameters') ?? null, true)})`,
             kind: 'constructor',
             hashNodes: [node],
             bodyRow: block ? block.startPosition.row : null,
