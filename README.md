@@ -6,7 +6,7 @@ This package does the source-code work (parsing, function identity, change sets)
 
 ## What it does
 
-- Finds functions in **TypeScript / TSX / JavaScript (React, Next.js, Node, Angular), Java, Python, C# and Go** using tree-sitter.
+- Finds functions in **TypeScript / TSX / JavaScript (React, Next.js, Node, Angular), Java, Python, C#, Go and Rust** using tree-sitter.
 - Gives each function a stable `functionId` (path + normalised signature) and a `bodyHash` (normalised token stream, so formatting, comments and trailing commas do not count as changes).
 - Computes the **release change set** between two git commits, reading git objects only (never the working tree): `NEW`, `MODIFIED`, `MOVED`, `SIGNATURE_CHANGED`, plus deleted functions. With no prior release, every function is `NEW`.
 - Caches scans per blob SHA in `~/.testchimp/cache/code-inventory/` (override with `TESTCHIMP_CODE_COVERAGE_CACHE`).
@@ -39,6 +39,15 @@ A Go component uses the `go-cover` collector. Live mode reads a running server t
 ```
 
 Live mode zeroes counters on reset, so `init()` and startup code do not show as covered. Deferred mode (`"mode": "deferred"` with `coverDir`) needs no helper but the server must exit cleanly. See the [Go collector docs](https://testchimp.io/docs/coverage/code-coverage/collectors/#go).
+
+A Rust component uses the `rust-llvm-cov` collector. Live mode reads a running server through the [`testchimp-cover`](https://crates.io/crates/testchimp-cover) helper crate, and needs the server built with `-C instrument-coverage` (for example after `cargo llvm-cov show-env`). The collector also needs the instrumented binary:
+
+```json
+{ "name": "api", "language": "rust", "sourceRoots": ["server"],
+  "collectors": [{ "type": "rust-llvm-cov", "mode": "live", "endpoint": "127.0.0.1:7777", "binary": "target/debug/api" }] }
+```
+
+Live mode zeroes counters on reset, so startup code does not show as covered. Deferred mode (`"mode": "deferred"` with `profileDir`) needs no helper but the server must exit cleanly. The `llvm-profdata` and `llvm-cov` tools must come from the toolchain that built the binary (`rustup component add llvm-tools-preview`). See the [Rust collector docs](https://testchimp.io/docs/coverage/code-coverage/collectors/#rust).
 
 ## CLI (debugging)
 
