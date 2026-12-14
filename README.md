@@ -49,6 +49,17 @@ A Rust component uses the `rust-llvm-cov` collector. Live mode reads a running s
 
 Live mode zeroes counters on reset, so startup code does not show as covered. Deferred mode (`"mode": "deferred"` with `profileDir`) needs no helper but the server must exit cleanly. The `llvm-profdata` and `llvm-cov` tools must come from the toolchain that built the binary (`rustup component add llvm-tools-preview`). See the [Rust collector docs](https://testchimp.io/docs/coverage/code-coverage/collectors/#rust).
 
+A Kotlin component uses the existing `jacoco-tcp` collector with the same JaCoCo agent as Java. List both source folders, and give the collector every class folder of a mixed Kotlin and Java module with `classesDirs`:
+
+```json
+{ "name": "orders", "language": "kotlin",
+  "sourceRoots": ["services/orders/src/main/kotlin", "services/orders/src/main/java"],
+  "collectors": [{ "type": "jacoco-tcp", "endpoint": "127.0.0.1:6300",
+    "classesDirs": ["services/orders/build/classes/kotlin/main", "services/orders/build/classes/java/main"] }] }
+```
+
+A `classesDirs` entry that does not exist is skipped, so a Kotlin-only module works. See the [Kotlin collector docs](https://testchimp.io/docs/coverage/code-coverage/collectors/#kotlin).
+
 ## CLI (debugging)
 
 ```bash
