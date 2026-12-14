@@ -1,0 +1,12 @@
+node_modules
+web/dist
+test-results
+ingest-log.jsonl
+.testchimp/coverage
+# Gradle and local-link output.
+build
+.gradle
+.kotlin
+.local-link
+# JaCoCo agent jar downloaded by scripts/acceptance.mjs.
+tools

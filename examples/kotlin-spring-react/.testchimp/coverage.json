@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "components": [
+    {
+      "name": "web",
+      "sourceRoots": ["web/src"],
+      "collectors": [{ "type": "browser", "sourceMaps": { "from": "served" } }]
+    },
+    {
+      "name": "api",
+      "sourceRoots": ["src/main/kotlin", "src/main/java"],
+      "collectors": [
+        {
+          "type": "jacoco-tcp",
+          "endpoint": "127.0.0.1:7779",
+          "classesDirs": ["build/classes/kotlin/main", "build/classes/java/main"]
+        }
+      ]
+    }
+  ]
+}

@@ -72,3 +72,27 @@ jobs:
       - run: npm install
       - run: npx playwright install --with-deps chromium
       - run: npm test
+
+  # Kotlin end-to-end example (examples/kotlin-spring-react). This job follows the PUBLISHED-package flow: it
+  # installs @testchimp/code-coverage, @testchimp/playwright and @testchimp/cli from npm. It stays red until those
+  # packages are RELEASED with Kotlin support (code-coverage 0.4.0, playwright 0.8.0, cli 2.5.0).
+  # Before then, run it locally with examples/kotlin-spring-react/scripts/local-link.sh.
+  example-kotlin:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/kotlin-spring-react
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm install
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
