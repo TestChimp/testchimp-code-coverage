@@ -46,17 +46,40 @@ import { rmSync } from 'node:fs';
 const JAC_DIR = '/tmp/jac';
 const haveJacoco = existsSync(join(JAC_DIR, 'org.jacoco.cli-0.8.14-nodeps.jar')) && existsSync(join(JAC_DIR, 'org.jacoco.agent-0.8.14-runtime.jar'));
 
-function waitFor(child, re, ms = 15000) {
-  return new Promise((resolve, reject) => {
-    let buf = '';
-    const t = setTimeout(() => reject(new Error(`timeout waiting for ${re}: ${buf}`)), ms);
+// Output is accumulated per child from the first call on and never consumed, so a
+// wait started after the text was emitted (or after an earlier wait matched it) still sees it.
+const outputs = new WeakMap();
+function outputOf(child) {
+  let o = outputs.get(child);
+  if (!o) {
+    o = { buf: '', listeners: new Set() };
+    outputs.set(child, o);
     const on = (d) => {
-      buf += d;
-      const m = re.exec(buf);
-      if (m) { clearTimeout(t); resolve(m); }
+      o.buf += d;
+      for (const l of [...o.listeners]) l();
     };
     child.stdout.on('data', on);
     child.stderr.on('data', on);
+  }
+  return o;
+}
+
+function waitFor(child, re, ms = 15000) {
+  const o = outputOf(child);
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      const m = new RegExp(re.source, re.flags.replace(/[gy]/g, '')).exec(o.buf);
+      if (!m) return false;
+      clearTimeout(t);
+      o.listeners.delete(check);
+      resolve(m);
+      return true;
+    };
+    const t = setTimeout(() => {
+      o.listeners.delete(check);
+      reject(new Error(`timeout waiting for ${re}: ${o.buf}`));
+    }, ms);
+    if (!check()) o.listeners.add(check);
   });
 }
 
