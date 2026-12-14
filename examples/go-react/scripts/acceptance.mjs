@@ -27,7 +27,7 @@ function out(cmd, args) {
 }
 
 function stageExample() {
-  const skip = new Set(['node_modules', 'web/dist', 'bin', 'test-results', 'ingest-log.jsonl', '.testchimp/coverage']);
+  const skip = new Set(['node_modules', 'web/dist', 'bin', 'test-results', 'ingest-log.jsonl', '.testchimp/coverage', '.local-link', 'go.work.sum']);
   fs.cpSync(here, stage, {
     recursive: true,
     filter: (src) => !skip.has(path.relative(here, src).split(path.sep).join('/')),
