@@ -44,3 +44,15 @@ export async function isContainerRunning(selector: string, opts: ResolveContaine
     return { running: false, error: (e as Error).message };
   }
 }
+
+/** Copy a path out of a container (`docker cp <id>:<containerPath> <hostDest>`). The selector resolves like `resolveContainer`. */
+export async function dockerCopyOut(
+  selector: string,
+  containerPath: string,
+  hostDest: string,
+  opts: ResolveContainerOptions = {},
+): Promise<void> {
+  const exec = opts.exec ?? defaultExec;
+  const id = await resolveContainer(selector, opts);
+  await exec('docker', ['cp', `${id}:${containerPath}`, hostDest], { cwd: opts.cwd, timeoutMs: 120_000 });
+}

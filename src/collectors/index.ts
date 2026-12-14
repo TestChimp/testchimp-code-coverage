@@ -1,6 +1,6 @@
 export { CdpClient } from './cdp.js';
 export { defaultExec, type Exec, type ExecResult } from './exec.js';
-export { resolveContainer, isContainerRunning, type ResolveContainerOptions } from './docker.js';
+export { resolveContainer, isContainerRunning, dockerCopyOut, type ResolveContainerOptions } from './docker.js';
 export {
   NodeInspectorCollector,
   isServerSourceUrl,
@@ -28,3 +28,5 @@ export {
 } from './jacoco.js';
 export { dotnetSnapshot, readCobertura, type DotnetSnapshotOptions } from './dotnet.js';
 export { coveragePyReport, buildCoveragePyRcfile, type CoveragePyReportOptions } from './coveragepy.js';
+export { HelperError, helperStatus, helperReset, helperSnapshot, type HelperStatus } from './cover-helper.js';
+export { GO_SNAPSHOT_NAMES, goCovdataTextfmt } from './gocover.js';

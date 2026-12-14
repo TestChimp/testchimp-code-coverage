@@ -70,6 +70,27 @@ const dotnetCollectorSchema = z
     }
   });
 
+const goCoverCollectorSchema = z
+  .object({
+    type: z.literal('go-cover'),
+    mode: z.enum(['live', 'deferred']).default('live'),
+    endpoint: z.string().min(1).optional(),
+    coverDir: z.string().min(1).optional(),
+    container: z.string().min(1).optional(),
+    containerCoverDir: z.string().min(1).optional(),
+    ...base,
+  })
+  .superRefine((val, ctx) => {
+    if (val.mode === 'deferred') {
+      if (!val.coverDir) ctx.addIssue({ code: 'custom', message: 'go-cover mode "deferred" needs "coverDir"' });
+    } else if (!val.endpoint) {
+      ctx.addIssue({ code: 'custom', message: 'go-cover mode "live" needs "endpoint"' });
+    }
+    if (!val.container !== !val.containerCoverDir) {
+      ctx.addIssue({ code: 'custom', message: 'go-cover "container" and "containerCoverDir" must be set together' });
+    }
+  });
+
 export const collectorSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('browser'), sourceMaps: sourceMapsSchema.optional(), ...base }),
   z.object({
@@ -80,6 +101,7 @@ export const collectorSchema = z.discriminatedUnion('type', [
   }),
   jacocoCollectorSchema,
   dotnetCollectorSchema,
+  goCoverCollectorSchema,
   z.object({
     type: z.literal('coverage-py'),
     mode: z.literal('deferred').default('deferred'),

@@ -24,7 +24,16 @@ import {
   v8ToLines,
   isServerSourceUrl,
   StaleClassesError,
+  HelperError,
+  helperStatus,
+  helperReset,
+  helperSnapshot,
+  goCovdataTextfmt,
+  dockerCopyOut,
+  GO_SNAPSHOT_NAMES,
 } from '../dist/index.js';
+import { createServer } from 'node:http';
+import { rmSync } from 'node:fs';
 
 const JAC_DIR = '/tmp/jac';
 const haveJacoco = existsSync(join(JAC_DIR, 'org.jacoco.cli-0.8.12-nodeps.jar')) && existsSync(join(JAC_DIR, 'org.jacoco.agent-0.8.12-runtime.jar'));
@@ -351,4 +360,131 @@ test('probeNodeInspectorScripts samples scripts non-destructively without Profil
   assert.match(sampled[0].source, /sourceMappingURL=server\.js\.map/);
   assert.ok(!sent.some((m) => m.startsWith('Profiler.')), 'never touches Profiler');
   assert.ok(fake.closed);
+});
+
+async function withHelper(handler, fn) {
+  const server = createServer(handler);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const endpoint = `127.0.0.1:${server.address().port}`;
+  try {
+    return await fn(endpoint);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+}
+
+test('helper: status, reset, snapshot', async () => {
+  const dest = join(mkdtempSync(join(tmpdir(), 'tc-helper-')), 'nested', 'snap');
+  const json = (res, code, body) => {
+    res.writeHead(code, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body));
+  };
+  const b64 = (s) => Buffer.from(s).toString('base64');
+  let reset = 0;
+  let evil = false;
+  await withHelper(
+    (req, res) => {
+      if (req.url === '/testchimp/cover/status') return json(res, 200, { protocol: 1, runtime: 'go', ready: true, detail: 'ok' });
+      if (req.url === '/testchimp/cover/reset' && req.method === 'POST') {
+        reset++;
+        res.writeHead(204);
+        return res.end();
+      }
+      if (req.url === '/testchimp/cover/snapshot') {
+        const files = evil
+          ? [{ name: 'covmeta.abc', data: b64('m') }, { name: '../evil', data: b64('x') }]
+          : [{ name: 'covmeta.abc', data: b64('meta-bytes') }, { name: 'covcounters.abc.1.2', data: b64('counter-bytes') }];
+        return json(res, 200, { protocol: 1, files });
+      }
+      res.writeHead(404);
+      res.end();
+    },
+    async (endpoint) => {
+      assert.deepEqual(await helperStatus(endpoint), { protocol: 1, runtime: 'go', ready: true, detail: 'ok' });
+      await helperReset(endpoint);
+      assert.equal(reset, 1);
+      const paths = await helperSnapshot(endpoint, dest, GO_SNAPSHOT_NAMES);
+      assert.deepEqual(paths.map((p) => p.slice(dest.length + 1)).sort(), ['covcounters.abc.1.2', 'covmeta.abc']);
+      assert.equal(readFileSync(join(dest, 'covmeta.abc'), 'utf8'), 'meta-bytes');
+      assert.equal(readFileSync(join(dest, 'covcounters.abc.1.2'), 'utf8'), 'counter-bytes');
+      // a bad name rejects the whole snapshot and writes nothing
+      const dest2 = join(dest, '..', 'snap2');
+      evil = true;
+      await assert.rejects(() => helperSnapshot(endpoint, dest2, GO_SNAPSHOT_NAMES), HelperError);
+      assert.equal(existsSync(join(dest2, 'covmeta.abc')), false);
+    },
+  );
+  rmSync(dest, { recursive: true, force: true });
+});
+
+test('helper: Go snapshot names of real shape pass the allow-list', () => {
+  assert.ok(GO_SNAPSHOT_NAMES.test('covmeta.0123456789abcdef0123456789abcdef'));
+  assert.ok(GO_SNAPSHOT_NAMES.test('covcounters.0123456789abcdef0123456789abcdef.4242.1765700000123456789'));
+  assert.ok(!GO_SNAPSHOT_NAMES.test('covmeta.a/b'));
+  assert.ok(!GO_SNAPSHOT_NAMES.test('other.file'));
+});
+
+test('helper: rejects bad protocol, non-array files and non-OK status', async () => {
+  let body = { protocol: 2, files: [] };
+  let code = 200;
+  await withHelper(
+    (req, res) => {
+      res.writeHead(code, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(body));
+    },
+    async (endpoint) => {
+      const dest = mkdtempSync(join(tmpdir(), 'tc-helper-'));
+      await assert.rejects(() => helperSnapshot(endpoint, dest, GO_SNAPSHOT_NAMES), HelperError);
+      body = { protocol: 1, files: 'nope' };
+      await assert.rejects(() => helperSnapshot(endpoint, dest, GO_SNAPSHOT_NAMES), HelperError);
+      code = 500;
+      body = { error: 'boom' };
+      await assert.rejects(() => helperSnapshot(endpoint, dest, GO_SNAPSHOT_NAMES), (e) => e instanceof HelperError && e.status === 500);
+    },
+  );
+});
+
+test('helper: reset 409 surfaces as HelperError', async () => {
+  await withHelper(
+    (req, res) => {
+      res.writeHead(409, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'counters cannot be reset in this covermode' }));
+    },
+    async (endpoint) => {
+      await assert.rejects(
+        () => helperReset(endpoint),
+        (e) => e instanceof HelperError && e.status === 409 && /counters cannot be reset in this covermode/.test(e.message),
+      );
+    },
+  );
+  // network error is also a HelperError
+  await assert.rejects(() => helperReset('127.0.0.1:1'), HelperError);
+});
+
+test('go: covdata textfmt runs the go tool', async () => {
+  const calls = [];
+  const dir = mkdtempSync(join(tmpdir(), 'tc-go-'));
+  const out = join(dir, 'o.txt');
+  const text = await goCovdataTextfmt('/d', out, {
+    exec: async (cmd, args) => {
+      calls.push([cmd, ...args]);
+      writeFileSync(out, 'mode: atomic\n');
+      return { stdout: '', stderr: '' };
+    },
+  });
+  assert.deepEqual(calls, [['go', 'tool', 'covdata', 'textfmt', '-i=/d', `-o=${out}`]]);
+  assert.equal(text, 'mode: atomic\n');
+});
+
+test('docker: dockerCopyOut resolves the selector then docker cp', async () => {
+  const calls = [];
+  const exec = async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    return { stdout: 'cid123\n', stderr: '' };
+  };
+  await dockerCopyOut('compose:api', '/cov', '/host/dest', { exec });
+  assert.deepEqual(calls, [
+    ['docker', 'compose', 'ps', '-q', 'api'],
+    ['docker', 'cp', 'cid123:/cov', '/host/dest'],
+  ]);
 });

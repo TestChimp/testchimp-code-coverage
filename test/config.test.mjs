@@ -168,3 +168,13 @@ test('scope: roots, default excludes, component excludes, first match wins', () 
   const all = makeScope([{ name: 'repo', sourceRoots: [''] }]);
   assert.equal(all('anything/a.ts').component.name, 'repo');
 });
+
+test('config: go-cover', () => {
+  const parse = (c) => parseCodeCoverageConfig({ schemaVersion: 1, components: [{ name: 'g', language: 'go', sourceRoots: ['src'], collectors: [c] }] });
+  assert.throws(() => parse({ type: 'go-cover' }), /go-cover mode "live" needs "endpoint"/);
+  assert.throws(() => parse({ type: 'go-cover', mode: 'deferred' }), /go-cover mode "deferred" needs "coverDir"/);
+  assert.throws(() => parse({ type: 'go-cover', endpoint: '127.0.0.1:1', container: 'c' }), /go-cover "container" and "containerCoverDir" must be set together/);
+  assert.throws(() => parse({ type: 'go-cover', endpoint: '127.0.0.1:1', containerCoverDir: '/cov' }), /must be set together/);
+  assert.ok(parse({ type: 'go-cover', endpoint: '127.0.0.1:9000' }));
+  assert.ok(parse({ type: 'go-cover', mode: 'deferred', coverDir: '.cov', container: 'c', containerCoverDir: '/cov' }));
+});
