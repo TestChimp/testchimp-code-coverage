@@ -14,3 +14,4 @@ export {
 export { buildTestBitsets, decodeBitset, encodeBitset, orderedFunctionIds, type TestBitsets } from './bitset.js';
 export { makeGoImportPathResolver, parseGoCoverProfile, readGoModules, type GoModule } from './goprofile.js';
 export { readRustCrates, type RustCrate } from './rustcrates.js';
+export { readJvmPackage, resolveJvmSourceByPackage } from './jvmpaths.js';

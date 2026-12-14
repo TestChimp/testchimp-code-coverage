@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0
+
+### Added
+
+- `readJvmPackage` and `resolveJvmSourceByPackage`. JaCoCo names a source file after the class package, never the folder, and Kotlin (and sometimes Java) lets the two differ. A report path such as `com/acme/billing/Mismatch.kt` is now resolved by reading the `package` line of the repo files with that base name, and it resolves only when exactly one file matches. A file with no `package` line is in the default package (`''`) and matches a report path with no directory part.
+- `jacoco-tcp` accepts `classesDirs`, a list of class directories, next to `classesDir` and the container pair. A Kotlin module compiles to `build/classes/kotlin/main` and Java to `build/classes/java/main`, and a Kotlin-only module has no Java directory.
+
+### Changed
+
+- The pinned JaCoCo report CLI is now 0.8.14 (was 0.8.12). It credits executed Kotlin `inline` functions, which 0.8.12 always reported as not executed, and reads class files from Java 24 and later, which 0.8.12 rejects. The JaCoCo agent you run is unchanged (0.8.12 or newer); `jacocoAgentUrl` still points at 0.8.12 and the new `JACOCO_AGENT_VERSION` constant names it.
+
+### Notes
+
+- Needs `@testchimp/cli` 2.5.0 and `@testchimp/playwright` 0.8.0 for `classesDirs` and the package lookup.
+
 ## 0.3.0
 
 ### Added

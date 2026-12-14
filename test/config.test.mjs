@@ -192,3 +192,14 @@ test('config: rust-llvm-cov refinements', () => {
   assert.equal(live.mode, 'live');
   assert.ok(parse({ type: 'rust-llvm-cov', mode: 'deferred', profileDir: '.cov', container: 'c', containerBinaryPath: '/app/b', containerProfileDir: '/prof' }));
 });
+
+test('config: jacoco-tcp classesDirs accepted; neither dir nor container rejected', () => {
+  const mk = (collector) => ({ schemaVersion: 1, components: [{ name: 'k', language: 'kotlin', sourceRoots: ['src/main/kotlin'], collectors: [collector] }] });
+  const ok = parseCodeCoverageConfig(mk({ type: 'jacoco-tcp', endpoint: '127.0.0.1:6300', classesDirs: ['build/classes/kotlin/main', 'build/classes/java/main'] }));
+  assert.deepEqual(ok.components[0].collectors[0].classesDirs, ['build/classes/kotlin/main', 'build/classes/java/main']);
+  assert.doesNotThrow(() => parseCodeCoverageConfig(mk({ type: 'jacoco-tcp', endpoint: '127.0.0.1:6300', classesDir: 'build/classes' })));
+  assert.doesNotThrow(() => parseCodeCoverageConfig(mk({ type: 'jacoco-tcp', endpoint: 'e:1', container: 'c', containerClassesPath: '/app/app.jar' })));
+  assert.throws(() => parseCodeCoverageConfig(mk({ type: 'jacoco-tcp', endpoint: 'e:1' })), /classesDirs/);
+  assert.throws(() => parseCodeCoverageConfig(mk({ type: 'jacoco-tcp', endpoint: 'e:1', classesDirs: [] })), ConfigError);
+  assert.throws(() => parseCodeCoverageConfig(mk({ type: 'jacoco-tcp', endpoint: 'e:1', classesDirs: [''] })), ConfigError);
+});

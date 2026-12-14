@@ -29,18 +29,19 @@ const jacocoCollectorSchema = z
     type: z.literal('jacoco-tcp'),
     endpoint: z.string().min(1),
     classesDir: z.string().min(1).optional(),
+    classesDirs: z.array(z.string().min(1)).min(1).optional(),
     container: z.string().min(1).optional(),
     containerClassesPath: z.string().min(1).optional(),
     containerIncludeJars: z.array(z.string().min(1)).optional(),
     ...base,
   })
   .superRefine((val, ctx) => {
-    const hasHost = !!val.classesDir;
+    const hasHost = !!val.classesDir || !!val.classesDirs?.length;
     const hasContainer = !!(val.container && val.containerClassesPath);
     if (!hasHost && !hasContainer) {
       ctx.addIssue({
         code: 'custom',
-        message: 'jacoco-tcp needs "classesDir" or both "container" and "containerClassesPath"',
+        message: 'jacoco-tcp needs "classesDir", "classesDirs" or both "container" and "containerClassesPath"',
       });
     }
     if ((val.container && !val.containerClassesPath) || (!val.container && val.containerClassesPath)) {

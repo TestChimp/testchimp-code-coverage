@@ -11,12 +11,14 @@ export {
 } from './node-inspector.js';
 export {
   JACOCO_VERSION,
+  JACOCO_AGENT_VERSION,
   JACOCO_CLI_SHA256,
   ensureJacocoCli,
   ensureTool,
   extractContainerClasses,
   unpackFatArchiveClasses,
   jacocoCliUrl,
+  jacocoAgentUrl,
   jacocoDump,
   jacocoReportXml,
   sha256,

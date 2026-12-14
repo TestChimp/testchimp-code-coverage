@@ -7,9 +7,14 @@ import picomatch from 'picomatch';
 import { resolveContainer } from './docker.js';
 import { defaultExec, type Exec } from './exec.js';
 
-/** Pinned: the CLI downloaded to `~/.testchimp/tools` is checked against this digest before it is run. */
-export const JACOCO_VERSION = '0.8.12';
-export const JACOCO_CLI_SHA256 = '594c01125b84864a7fc5a9efab19b71b7de36b27346863f6d7cd0cd45400ceb0';
+/**
+ * Pinned: the report CLI downloaded to `~/.testchimp/tools` is checked against this digest before it is run.
+ * 0.8.14 credits executed Kotlin `inline` functions and reads class files above major 67 (Java 24 and later).
+ */
+export const JACOCO_VERSION = '0.8.14';
+export const JACOCO_CLI_SHA256 = '811c7f8c6b358c5d68a8973cfa867f6892be7a671b697a4b13c4b447e6daf75c';
+/** The agent users run stays 0.8.12; only the report CLI moved. The agent jar is never downloaded or verified here. */
+export const JACOCO_AGENT_VERSION = '0.8.12';
 
 export function toolsDir(): string {
   return join(process.env.TESTCHIMP_TOOLS_DIR || join(homedir(), '.testchimp', 'tools'));
@@ -19,7 +24,7 @@ export function jacocoCliUrl(version = JACOCO_VERSION): string {
   return `https://repo1.maven.org/maven2/org/jacoco/org.jacoco.cli/${version}/org.jacoco.cli-${version}-nodeps.jar`;
 }
 
-export function jacocoAgentUrl(version = JACOCO_VERSION): string {
+export function jacocoAgentUrl(version = JACOCO_AGENT_VERSION): string {
   return `https://repo1.maven.org/maven2/org/jacoco/org.jacoco.agent/${version}/org.jacoco.agent-${version}-runtime.jar`;
 }
 

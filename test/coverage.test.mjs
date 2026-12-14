@@ -22,6 +22,8 @@ import {
   parseGoCoverProfile,
   parseJacocoXml,
   parseLcov,
+  readJvmPackage,
+  resolveJvmSourceByPackage,
   scanSource,
   v8ToLines,
 } from '../dist/index.js';
@@ -469,4 +471,42 @@ test('lcov: malformed lines skipped, DA before SF ignored, end_of_record resets'
   const lc = cov.get('a.rs');
   assert.deepEqual([...lc.executable], [5]);
   assert.deepEqual([...lc.covered], [5]);
+});
+
+test('jvm paths: readJvmPackage reads the package line of Kotlin and Java, and the default package is the empty string', () => {
+  assert.equal(readJvmPackage('package com.acme.orders\n\nclass A'), 'com.acme.orders');
+  assert.equal(readJvmPackage('package com.acme.orders;\nclass A {}'), 'com.acme.orders');
+  assert.equal(readJvmPackage('@file:JvmName("X")\n// c\n/* b */\n  package   com.acme.x\nfun f() {}'), 'com.acme.x');
+  assert.equal(readJvmPackage('fun f() {}\n'), '');
+  assert.equal(readJvmPackage(''), '');
+  assert.equal(readJvmPackage(null), null);
+  assert.equal(readJvmPackage(undefined), null);
+  // only the first 50 lines are looked at
+  assert.equal(readJvmPackage(`${'\n'.repeat(60)}package late.one\n`), '');
+});
+
+test('jvm paths: package mismatch folder', () => {
+  const read = (p) => (p.includes('orders') ? 'com.acme.orders' : 'com.acme.billing');
+  assert.equal(
+    resolveJvmSourceByPackage('com/acme/orders/Foo.kt', ['src/main/kotlin/orders/Foo.kt', 'src/main/kotlin/billing/Foo.kt'], read),
+    'src/main/kotlin/orders/Foo.kt',
+  );
+});
+
+test('jvm paths: ambiguous returns null', () => {
+  assert.equal(resolveJvmSourceByPackage('com/acme/Foo.kt', ['a/Foo.kt', 'b/Foo.kt'], () => 'com.acme'), null);
+  assert.equal(resolveJvmSourceByPackage('com/acme/Foo.kt', ['a/Foo.kt', 'b/Foo.kt'], () => 'other'), null);
+  assert.equal(resolveJvmSourceByPackage('com/acme/Foo.kt', [], () => 'com.acme'), null);
+  assert.equal(resolveJvmSourceByPackage('com/acme/Foo.kt', ['a/Foo.kt'], () => null), null);
+});
+
+test('jvm paths: default package matches a report path with no directory part', () => {
+  const read = (p) => (p.includes('/util/') ? '' : 'com.acme');
+  assert.equal(resolveJvmSourceByPackage('NoPackage.kt', ['src/main/kotlin/util/NoPackage.kt'], read), 'src/main/kotlin/util/NoPackage.kt');
+  assert.equal(resolveJvmSourceByPackage('NoPackage.kt', ['src/main/kotlin/x/NoPackage.kt'], read), null);
+  assert.equal(resolveJvmSourceByPackage('com/acme/NoPackage.kt', ['src/util/NoPackage.kt'], read), null);
+});
+
+test('jvm paths: Java mismatches resolve the same way', () => {
+  assert.equal(resolveJvmSourceByPackage('com/acme/Foo.java', ['x/Foo.java', 'y/Foo.java'], (p) => (p === 'y/Foo.java' ? 'com.acme' : 'z')), 'y/Foo.java');
 });

@@ -12,6 +12,10 @@ import {
   extractContainerClasses,
   unpackFatArchiveClasses,
   jacocoCliUrl,
+  jacocoAgentUrl,
+  JACOCO_VERSION,
+  JACOCO_CLI_SHA256,
+  JACOCO_AGENT_VERSION,
   jacocoDump,
   jacocoReportXml,
   ensureTool,
@@ -40,7 +44,7 @@ import { createServer } from 'node:http';
 import { rmSync } from 'node:fs';
 
 const JAC_DIR = '/tmp/jac';
-const haveJacoco = existsSync(join(JAC_DIR, 'org.jacoco.cli-0.8.12-nodeps.jar')) && existsSync(join(JAC_DIR, 'org.jacoco.agent-0.8.12-runtime.jar'));
+const haveJacoco = existsSync(join(JAC_DIR, 'org.jacoco.cli-0.8.14-nodeps.jar')) && existsSync(join(JAC_DIR, 'org.jacoco.agent-0.8.12-runtime.jar'));
 
 function waitFor(child, re, ms = 15000) {
   return new Promise((resolve, reject) => {
@@ -117,7 +121,15 @@ test('tools: a download with the wrong digest is refused and not kept', async ()
   assert.equal(existsSync(dest), false);
   await ensureTool('http://x', dest, sha256(Buffer.from('good')), async () => Buffer.from('good'));
   assert.equal(readFileSync(dest, 'utf8'), 'good');
-  assert.match(jacocoCliUrl(), /org\.jacoco\.cli-0\.8\.12-nodeps\.jar$/);
+  assert.match(jacocoCliUrl(), /org\.jacoco\.cli-0\.8\.14-nodeps\.jar$/);
+});
+
+test('jacoco pin is 0.8.14 with its digest, and the agent url stays 0.8.12', () => {
+  assert.equal(JACOCO_VERSION, '0.8.14');
+  assert.equal(JACOCO_CLI_SHA256, '811c7f8c6b358c5d68a8973cfa867f6892be7a671b697a4b13c4b447e6daf75c');
+  assert.match(jacocoCliUrl(), /\/org\.jacoco\.cli\/0\.8\.14\/org\.jacoco\.cli-0\.8\.14-nodeps\.jar$/);
+  assert.equal(JACOCO_AGENT_VERSION, '0.8.12');
+  assert.match(jacocoAgentUrl(), /\/org\.jacoco\.agent\/0\.8\.12\/org\.jacoco\.agent-0\.8\.12-runtime\.jar$/);
 });
 
 test('jacoco: dump command line, and a helpful error when the agent is not there', async () => {
@@ -159,7 +171,7 @@ test('jacoco: live agent over TCP, with reset', { skip: !haveJacoco && 'jacoco j
   ], { stdio: ['pipe', 'pipe', 'pipe'] });
   t.after(() => child.kill());
   await waitFor(child, /ready/);
-  const jar = join(JAC_DIR, 'org.jacoco.cli-0.8.12-nodeps.jar');
+  const jar = join(JAC_DIR, 'org.jacoco.cli-0.8.14-nodeps.jar');
   await jacocoDump(jar, `127.0.0.1:${port}`, join(dir, 'discard.exec'), { reset: true });
   child.stdin.write('go\n');
   await waitFor(child, /ran/);
