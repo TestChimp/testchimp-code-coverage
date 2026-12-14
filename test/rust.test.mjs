@@ -211,14 +211,21 @@ fn a(
   const g1 = await unitBy('src/lib.rs', 'fn g(v: Vec<String>) {}\n', 'g(Vec)');
   const g2 = await unitBy('src/lib.rs', 'fn g(v: Vec<u8>) {}\n', 'g(Vec)');
   assert.equal(g1.functionId, g2.functionId);
-  // two impls of one trait for one type with the same params get #2 by source order
+  // trait generic arguments stay in the qualifier, so impls of one trait are distinct ids, no #2
   const dup = `
 impl From<u8> for A { fn from(x: u8) -> A { A } }
 impl From<u16> for A { fn from(x: u16) -> A { A } }
+impl<'a> Wrap<'a, Vec<u8>> for A { fn w(&self) {} }
 `;
   assert.deepEqual(await sigs('src/lib.rs', dup), [
-    'method <A as From>.from(u8)',
-    'method <A as From>.from(u16)',
+    'method <A as From<u8>>.from(u8)',
+    'method <A as From<u16>>.from(u16)',
+    'method <A as Wrap<Vec<u8>>>.w(&self)',
+  ]);
+  // the Self type still erases generics: inherent impls on different concrete generics collapse
+  assert.deepEqual(await sigs('src/lib.rs', 'impl Foo<u8> { fn f(&self) {} }\nimpl Foo<u16> { fn f(&self) {} }\n'), [
+    'method Foo.f(&self)',
+    'method Foo.f(&self)#2',
   ]);
 });
 
@@ -308,4 +315,21 @@ test('rust: inventory sets crate packages from Cargo.toml blobs', async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('rust: reordering trait impls that differ only by trait generic args keeps ids and bodies', async () => {
+  const one = 'impl AsRef<str> for A { fn as_ref(&self) -> &str { "s" } }\n';
+  const two = 'impl AsRef<[u8]> for A { fn as_ref(&self) -> &[u8] { b"b" } }\n';
+  const map = async (src) => {
+    const inv = await scanSource('src/lib.rs', src);
+    return Object.fromEntries(inv.units.map((u) => [u.functionId, u.bodyHash]));
+  };
+  const ab = await map(one + two);
+  const ba = await map(two + one);
+  assert.equal(Object.keys(ab).length, 2);
+  assert.deepEqual(ab, ba);
+  assert.deepEqual(await sigs('src/lib.rs', one + two), [
+    'method <A as AsRef<str>>.as_ref(&self)',
+    'method <A as AsRef<[u8]>>.as_ref(&self)',
+  ]);
 });

@@ -22,8 +22,10 @@ import { allKids, kids, type Classification, type Ctx, type LangSpec, type UnitS
  *   -> `Vec`, `impl Into<String>` -> `impl Into`), whitespace removed except one space between two
  *   word tokens (`&mut T`, `impl Into`, `dyn Fn`).
  * - Impl qualifier: the `type` field with generics and lifetimes erased; a trait impl is
- *   `<Type as Trait>` (trait text erased the same way, so `From<u8>` and `From<u16>` impls differ
- *   only through their params).
+ *   `<Type as Trait<Args>>`, where the trait path keeps its generic arguments (lifetimes removed), so
+ *   `AsRef<str>` and `AsRef<[u8]>` impls stay distinct under reordering. The Self type still erases
+ *   generics: inherent impls on different concrete generics (`impl Foo<u8>` and `impl Foo<u16>`)
+ *   collapse and take `#2` by source order (by design, matches the brief row `impl<T> Store<T>`).
  * - Attributes on the item (`#[tokio::main]`, `#[instrument]`) are previous siblings in the tree;
  *   they are part of the unit's body hash and range.
  * - No synthetic units: Rust has no `<module>` or `<class-init>`.
@@ -38,12 +40,24 @@ import { allKids, kids, type Classification, type Ctx, type LangSpec, type UnitS
 const WORD = /\w/;
 
 /** Type text: lifetimes and generic arguments erased, whitespace removed except between two word tokens. */
-export function renderRustType(n: Node | null): string {
+export function renderRustType(n: Node | null, keepArgs = false): string {
   if (!n) return '?';
   const toks: string[] = [];
   const visit = (x: Node) => {
     if (x.type === 'line_comment' || x.type === 'block_comment' || x.type === 'lifetime') return;
-    if (x.type === 'generic_type') {
+    if (keepArgs && x.type === 'type_arguments') {
+      // lifetimes dropped, so their commas go too
+      toks.push('<');
+      kids(x)
+        .filter((c) => c.type !== 'lifetime' && c.type !== 'line_comment' && c.type !== 'block_comment')
+        .forEach((c, i) => {
+          if (i) toks.push(',');
+          visit(c);
+        });
+      toks.push('>');
+      return;
+    }
+    if (!keepArgs && x.type === 'generic_type') {
       const t = x.childForFieldName('type');
       if (t) visit(t);
       return;
@@ -167,7 +181,7 @@ function classify(node: Node, _ctx: Ctx): Classification | null {
       return {
         t: 'container',
         ckind: 'object',
-        name: trait ? `<${type} as ${renderRustType(trait)}>` : type,
+        name: trait ? `<${type} as ${renderRustType(trait, true)}>` : type,
         outerNode: node,
         bodyNode: body,
       };
