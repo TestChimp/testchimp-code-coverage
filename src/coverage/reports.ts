@@ -95,3 +95,33 @@ export function parseCoveragePyJson(json: string | any, resolve: ResolvePath): C
   }
   return out;
 }
+
+/**
+ * LCOV (`llvm-cov export -format=lcov`, Rust). Reads `SF:`, `DA:<line>,<count>[,<checksum>]` and
+ * `end_of_record`; every other record (`FN`, `FNDA`, `FNF`, `FNH`, `LF`, `LH`, `BRDA`, `TN`) is
+ * ignored. `SF:` paths are the build machine's absolute paths, so `resolve` maps them to repo
+ * paths (null drops the record). A file may appear in several records (one per generic
+ * instantiation): a line is covered if any `DA` for it has a count above 0. Malformed lines are
+ * skipped.
+ */
+export function parseLcov(text: string, resolve: ResolvePath): CoverageByPath {
+  const out: CoverageByPath = new Map();
+  let path: string | null = null;
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (line === 'end_of_record') {
+      path = null;
+    } else if (line.startsWith('SF:')) {
+      const sf = line.slice(3).trim();
+      path = sf ? resolve(sf) : null;
+    } else if (path && line.startsWith('DA:')) {
+      const parts = line.slice(3).split(',');
+      if (parts.length < 2) continue;
+      const lineNo = Number(parts[0]);
+      const count = Number(parts[1]);
+      if (!Number.isInteger(lineNo) || lineNo < 1 || Number.isNaN(count)) continue;
+      addLine(out, path, lineNo, count > 0);
+    }
+  }
+  return out;
+}

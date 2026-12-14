@@ -21,6 +21,7 @@ import {
   parseCoveragePyJson,
   parseGoCoverProfile,
   parseJacocoXml,
+  parseLcov,
   scanSource,
   v8ToLines,
 } from '../dist/index.js';
@@ -401,4 +402,71 @@ test('go resolver: nested modules', () => {
 test('go resolver: non-root module dir', () => {
   const resolve = makeGoImportPathResolver([{ dir: 'svc', module: 'example.com/svc' }], new Set(['svc/h.go']));
   assert.equal(resolve('example.com/svc/h.go'), 'svc/h.go');
+});
+
+test('lcov: DA lines', () => {
+  const resolve = (p) => (p.startsWith('/app/') ? p.slice('/app/'.length).replace(/^src\/cart\.rs$/, 'crates/api/src/cart.rs') : null);
+  const cov = parseLcov(
+    'TN:\nSF:/app/src/cart.rs\nDA:3,1\nDA:4,0\nDA:5,7\nLF:3\nLH:2\nend_of_record\nSF:/app/src/b.rs\nDA:1,0\nend_of_record\n',
+    resolve,
+  );
+  const lc = cov.get('crates/api/src/cart.rs');
+  assert.deepEqual([...lc.executable].sort((a, b) => a - b), [3, 4, 5]);
+  assert.deepEqual([...lc.covered].sort((a, b) => a - b), [3, 5]);
+  const b = cov.get('src/b.rs');
+  assert.deepEqual([...b.executable], [1]);
+  assert.equal(b.covered.size, 0);
+});
+
+test('lcov: registry sources dropped', () => {
+  const resolve = (p) => (p.includes('/.cargo/registry/') ? null : p);
+  const cov = parseLcov(
+    'SF:/root/.cargo/registry/src/idx/tokio-1.0/src/lib.rs\nDA:1,5\nend_of_record\nSF:src/a.rs\nDA:2,1\nend_of_record\n',
+    resolve,
+  );
+  assert.deepEqual([...cov.keys()], ['src/a.rs']);
+});
+
+test('lcov: duplicate DA OR', () => {
+  const lc = parseLcov('SF:a.rs\nDA:7,0\nDA:7,3\nDA:8,2\nDA:8,0\nend_of_record\n', (p) => p).get('a.rs');
+  assert.ok(lc.covered.has(7));
+  assert.ok(lc.covered.has(8));
+});
+
+test('lcov: FN and FNDA ignored', () => {
+  const lc = parseLcov(
+    'SF:a.rs\nFN:39,_RNvC3toy5hello\nFNDA:1,_RNvC3toy5hello\nFNF:1\nFNH:1\nBRDA:39,0,0,1\nDA:39,0\nend_of_record\n',
+    (p) => p,
+  ).get('a.rs');
+  assert.ok(lc.executable.has(39));
+  assert.ok(!lc.covered.has(39));
+});
+
+test('lcov: repeated SF records merge by OR', () => {
+  const lc = parseLcov(
+    'SF:a.rs\nDA:5,0\nDA:6,0\nend_of_record\nSF:a.rs\nDA:5,2\nend_of_record\n',
+    (p) => p,
+  ).get('a.rs');
+  assert.deepEqual([...lc.executable].sort((a, b) => a - b), [5, 6]);
+  assert.deepEqual([...lc.covered], [5]);
+});
+
+test('lcov: CRLF, exponent counts and checksums', () => {
+  const lc = parseLcov(
+    'SF:a.rs\r\nDA:1,1e3,abc\r\nDA:2,0.0\r\nDA:3,18446744073709551615\r\nend_of_record\r\n',
+    (p) => p,
+  ).get('a.rs');
+  assert.deepEqual([...lc.covered].sort((a, b) => a - b), [1, 3]);
+  assert.ok(lc.executable.has(2));
+});
+
+test('lcov: malformed lines skipped, DA before SF ignored, end_of_record resets', () => {
+  const cov = parseLcov(
+    'DA:1,1\nSF:a.rs\nDA:x,1\nDA:2\nDA:3,y\nDA:0,1\nDA:-4,1\nDA:5,1\ngarbage\nend_of_record\nDA:9,1\nSF:\nDA:10,1\nend_of_record\n',
+    (p) => p,
+  );
+  assert.deepEqual([...cov.keys()], ['a.rs']);
+  const lc = cov.get('a.rs');
+  assert.deepEqual([...lc.executable], [5]);
+  assert.deepEqual([...lc.covered], [5]);
 });
