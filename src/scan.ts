@@ -6,6 +6,7 @@ import { goSpec } from './specs/go.js';
 import { javaSpec } from './specs/java.js';
 import { jsFileInfo, jsSpec } from './specs/js.js';
 import { pythonSpec } from './specs/python.js';
+import { rustSpec } from './specs/rust.js';
 import type { FileInventory, Language, RawFileInventory, RawUnit } from './types.js';
 
 const SPECS: Record<Exclude<Language, 'angular-template'>, LangSpec> = {
@@ -16,6 +17,7 @@ const SPECS: Record<Exclude<Language, 'angular-template'>, LangSpec> = {
   python: pythonSpec,
   csharp: csharpSpec,
   go: goSpec,
+  rust: rustSpec,
 };
 
 /** Language from file extension. Returns null for files we don't scan. */
@@ -30,6 +32,7 @@ export function detectLanguage(path: string): Language | null {
   if (p.endsWith('.py')) return 'python';
   if (p.endsWith('.cs')) return 'csharp';
   if (p.endsWith('.go')) return 'go';
+  if (p.endsWith('.rs')) return 'rust';
   return null;
 }
 
@@ -101,7 +104,7 @@ export async function scanRaw(language: Language, content: string): Promise<RawF
   try {
     const units = runEngine(tree.rootNode, SPECS[language]);
     const info =
-      language === 'java' || language === 'python' || language === 'csharp' || language === 'go'
+      language === 'java' || language === 'python' || language === 'csharp' || language === 'go' || language === 'rust'
         ? { directive: null, edgeRuntime: false }
         : jsFileInfo(tree.rootNode);
     return { language, ...info, units };

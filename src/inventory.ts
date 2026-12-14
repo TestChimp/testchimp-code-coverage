@@ -1,10 +1,12 @@
 import { posix } from 'node:path';
 import type { InventoryCache } from './cache.js';
 import { readGoModules, type GoModule } from './coverage/goprofile.js';
+import { readRustCrates, type RustCrate } from './coverage/rustcrates.js';
 import type { GitRepo } from './git.js';
 import { attachPath, detectLanguage, scanRaw } from './scan.js';
 import type { ScopeMatch } from './scope.js';
 import { goPackageFor } from './specs/go.js';
+import { rustPackageFor } from './specs/rust.js';
 import type { FileInventory, Language, RawFileInventory } from './types.js';
 
 export interface ScannedFile extends FileInventory {
@@ -89,6 +91,30 @@ class GoPackages {
   }
 }
 
+/** Rust crate module path of each Rust file, from the `Cargo.toml` files in the tree at the commit. */
+class RustPackages {
+  private crates: RustCrate[] | null = null;
+  constructor(
+    private repo: GitRepo,
+    private tree: Map<string, string>,
+  ) {}
+
+  private async load(): Promise<RustCrate[]> {
+    if (this.crates) return this.crates;
+    const files = [...this.tree.keys()].filter(
+      (p) => (p === 'Cargo.toml' || p.endsWith('/Cargo.toml')) && !p.startsWith('target/') && !p.includes('/target/'),
+    );
+    const blobs = await this.repo.readBlobs(files.map((p) => this.tree.get(p)!));
+    this.crates = readRustCrates(files, (p) => blobs.get(this.tree.get(p)!) ?? null);
+    return this.crates;
+  }
+
+  /** `crate::module::path`; null when no crate manifest is at or above the file. */
+  async nameFor(path: string): Promise<string | null> {
+    return rustPackageFor(path, await this.load());
+  }
+}
+
 function pythonPackage(path: string, sourceRoot: string): string | null {
   const rel = sourceRoot ? path.slice(sourceRoot.length + 1) : path;
   const dir = posix.dirname(rel);
@@ -137,6 +163,7 @@ export async function inventoryAtCommit(
 
   const pkgs = new PackageNames(repo, tree);
   const goPkgs = new GoPackages(repo, tree);
+  const rustPkgs = new RustPackages(repo, tree);
   const out = new Map<string, ScannedFile>();
   for (const t of todo) {
     const raw = raws.get(`${t.language}:${t.blob}`)!;
@@ -144,6 +171,7 @@ export async function inventoryAtCommit(
     if (JS_LANGS.has(t.language)) packageName = (await pkgs.nameFor(t.path)) ?? t.scope.component.name;
     else if (t.language === 'python') packageName = pythonPackage(t.path, t.scope.sourceRoot);
     else if (t.language === 'go') packageName = await goPkgs.nameFor(t.path);
+    else if (t.language === 'rust') packageName = await rustPkgs.nameFor(t.path);
     out.set(t.path, { ...attachPath(t.path, raw, packageName), blobSha: t.blob, componentName: t.scope.component.name });
   }
   return out;

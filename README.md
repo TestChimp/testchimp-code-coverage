@@ -29,7 +29,7 @@ Closures, lambdas and hooks roll into their enclosing function. Class and module
 }
 ```
 
-Tests, `node_modules`, build output and `.d.ts` files are excluded by default. For Go, `*_test.go`, `vendor/`, `testdata/` and generated files (`// Code generated ... DO NOT EDIT.`) are excluded too.
+Tests, `node_modules`, build output and `.d.ts` files are excluded by default. For Go, `*_test.go`, `vendor/`, `testdata/` and generated files (`// Code generated ... DO NOT EDIT.`) are excluded too. For Rust, `target/`, `benches/`, `examples/`, `build.rs`, `#[cfg(test)]` modules and `#[test]` functions are excluded too; functions defined by `macro_rules!` are not scanned.
 
 A Go component uses the `go-cover` collector. Live mode reads a running server through the [`testchimp-go-cover`](https://github.com/TestChimp/testchimp-go-cover) helper, and needs the server built with `go build -cover -covermode=atomic -coverpkg=<module>/...`:
 

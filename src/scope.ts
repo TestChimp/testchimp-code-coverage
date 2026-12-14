@@ -25,6 +25,12 @@ export const DEFAULT_EXCLUDES = [
   '**/*_test.go',
   '**/vendor/**/*.go',
   '**/testdata/**/*.go',
+  // Rust (`**/tests/**` above already covers its integration tests). Scoped to .rs: `target`,
+  // `benches` and `examples` are ordinary package names elsewhere.
+  '**/target/**/*.rs',
+  '**/benches/**/*.rs',
+  '**/examples/**/*.rs',
+  '**/build.rs',
 ];
 
 export interface ComponentScope {

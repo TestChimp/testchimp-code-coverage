@@ -18,6 +18,7 @@ const grammars = [
   ['tree-sitter-python', 'tree-sitter-python.wasm'],
   ['tree-sitter-c-sharp', 'tree-sitter-c_sharp.wasm'],
   ['tree-sitter-go', 'tree-sitter-go.wasm'],
+  ['tree-sitter-rust', 'tree-sitter-rust.wasm'],
 ];
 
 for (const [pkg, file] of grammars) {
