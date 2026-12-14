@@ -69,6 +69,7 @@
     "zod": "^4.1.0"
   },
   "devDependencies": {
+    "@tree-sitter-grammars/tree-sitter-kotlin": "1.1.0",
     "@types/node": "^20.10.0",
     "@types/picomatch": "^4.0.0",
     "@types/ws": "^8.18.2",

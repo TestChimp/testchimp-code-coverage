@@ -6,7 +6,7 @@ This package does the source-code work (parsing, function identity, change sets)
 
 ## What it does
 
-- Finds functions in **TypeScript / TSX / JavaScript (React, Next.js, Node, Angular), Java, Python, C#, Go and Rust** using tree-sitter.
+- Finds functions in **TypeScript / TSX / JavaScript (React, Next.js, Node, Angular), Java, Python, C#, Go, Rust and Kotlin** using tree-sitter.
 - Gives each function a stable `functionId` (path + normalised signature) and a `bodyHash` (normalised token stream, so formatting, comments and trailing commas do not count as changes).
 - Computes the **release change set** between two git commits, reading git objects only (never the working tree): `NEW`, `MODIFIED`, `MOVED`, `SIGNATURE_CHANGED`, plus deleted functions. With no prior release, every function is `NEW`.
 - Caches scans per blob SHA in `~/.testchimp/cache/code-inventory/` (override with `TESTCHIMP_CODE_COVERAGE_CACHE`).
@@ -29,7 +29,7 @@ Closures, lambdas and hooks roll into their enclosing function. Class and module
 }
 ```
 
-Tests, `node_modules`, build output and `.d.ts` files are excluded by default. For Go, `*_test.go`, `vendor/`, `testdata/` and generated files (`// Code generated ... DO NOT EDIT.`) are excluded too. For Rust, `target/`, `benches/`, `examples/`, `build.rs`, `#[cfg(test)]` modules and `#[test]` functions are excluded too; functions defined by `macro_rules!` are not scanned.
+Tests, `node_modules`, build output and `.d.ts` files are excluded by default. For Go, `*_test.go`, `vendor/`, `testdata/` and generated files (`// Code generated ... DO NOT EDIT.`) are excluded too. For Rust, `target/`, `benches/`, `examples/`, `build.rs`, `#[cfg(test)]` modules and `#[test]` functions are excluded too; functions defined by `macro_rules!` are not scanned. For Kotlin, `.kts` scripts (such as `build.gradle.kts`) are not scanned, and syntax the parser does not know (`when` guards, context parameters, `$$` strings) logs a warning and skips the rest of that file.
 
 A Go component uses the `go-cover` collector. Live mode reads a running server through the [`testchimp-go-cover`](https://github.com/TestChimp/testchimp-go-cover) helper, and needs the server built with `go build -cover -covermode=atomic -coverpkg=<module>/...`:
 

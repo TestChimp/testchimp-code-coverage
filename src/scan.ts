@@ -6,6 +6,7 @@ import { goSpec } from './specs/go.js';
 import { javaSpec } from './specs/java.js';
 import { jsFileInfo, jsSpec } from './specs/js.js';
 import { pythonSpec } from './specs/python.js';
+import { kotlinSpec } from './specs/kotlin.js';
 import { rustSpec } from './specs/rust.js';
 import type { FileInventory, Language, RawFileInventory, RawUnit } from './types.js';
 
@@ -18,6 +19,7 @@ const SPECS: Record<Exclude<Language, 'angular-template'>, LangSpec> = {
   csharp: csharpSpec,
   go: goSpec,
   rust: rustSpec,
+  kotlin: kotlinSpec,
 };
 
 /** Language from file extension. Returns null for files we don't scan. */
@@ -33,6 +35,8 @@ export function detectLanguage(path: string): Language | null {
   if (p.endsWith('.cs')) return 'csharp';
   if (p.endsWith('.go')) return 'go';
   if (p.endsWith('.rs')) return 'rust';
+  // `.kts` (Gradle build scripts) is never compiled into the module's classes, so it is not scanned.
+  if (p.endsWith('.kt')) return 'kotlin';
   return null;
 }
 
@@ -91,7 +95,7 @@ function scanAngularTemplate(content: string): RawUnit[] {
 }
 
 /** Scan source text without attaching a path (cacheable by content / blob SHA). */
-export async function scanRaw(language: Language, content: string): Promise<RawFileInventory> {
+export async function scanRaw(language: Language, content: string, path?: string): Promise<RawFileInventory> {
   if (language === 'angular-template') {
     return { language, directive: null, edgeRuntime: false, units: scanAngularTemplate(content) };
   }
@@ -102,9 +106,16 @@ export async function scanRaw(language: Language, content: string): Promise<RawF
   const tree = parser.parse(content);
   if (!tree) throw new Error(`tree-sitter failed to parse ${language} source`);
   try {
+    if (language === 'kotlin' && tree.rootNode.hasError) {
+      // Newer syntax the grammar does not know (when guards, context parameters, `$$` strings) makes an
+      // ERROR node that swallows the enclosing function and every later declaration in the file.
+      console.warn(
+        `testchimp-code-coverage: ${path ?? 'a Kotlin file'} has Kotlin syntax the parser does not support (for example a when guard, context parameters or $$ strings); its functions up to the first syntax error are scanned and the rest are skipped`,
+      );
+    }
     const units = runEngine(tree.rootNode, SPECS[language]);
     const info =
-      language === 'java' || language === 'python' || language === 'csharp' || language === 'go' || language === 'rust'
+      language === 'java' || language === 'python' || language === 'csharp' || language === 'go' || language === 'rust' || language === 'kotlin'
         ? { directive: null, edgeRuntime: false }
         : jsFileInfo(tree.rootNode);
     return { language, ...info, units };
@@ -139,5 +150,5 @@ export async function scanSource(
 ): Promise<FileInventory | null> {
   const language = opts.language ?? detectLanguage(path);
   if (!language) return null;
-  return attachPath(path, await scanRaw(language, content), opts.packageName);
+  return attachPath(path, await scanRaw(language, content, path), opts.packageName);
 }

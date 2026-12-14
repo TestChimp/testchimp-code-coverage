@@ -155,7 +155,7 @@ export async function inventoryAtCommit(
     for (const m of missing) {
       const key = `${m.language}:${m.blob}`;
       if (raws.has(key)) continue;
-      const raw = await scanRaw(m.language, contents.get(m.blob) ?? '');
+      const raw = await scanRaw(m.language, contents.get(m.blob) ?? '', m.path);
       raws.set(key, raw);
       opts.cache?.set(m.blob, m.language, raw);
     }

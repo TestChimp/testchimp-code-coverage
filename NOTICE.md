@@ -11,5 +11,6 @@ This package bundles WebAssembly grammars copied from the following npm packages
 | C# | `tree-sitter-c-sharp` |
 | Go | `tree-sitter-go` |
 | Rust | `tree-sitter-rust` |
+| Kotlin | `@tree-sitter-grammars/tree-sitter-kotlin` |
 
 Parsing runs on `web-tree-sitter` (MIT). See each package for its full licence text.

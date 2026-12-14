@@ -13,6 +13,7 @@ const GRAMMAR_FILES: Record<Exclude<Language, 'angular-template'>, string> = {
   csharp: 'tree-sitter-c_sharp.wasm',
   go: 'tree-sitter-go.wasm',
   rust: 'tree-sitter-rust.wasm',
+  kotlin: 'tree-sitter-kotlin.wasm',
 };
 
 function grammarsDir(): string {

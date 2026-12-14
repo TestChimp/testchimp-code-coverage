@@ -142,8 +142,8 @@ export const collectorSchema = z.discriminatedUnion('type', [
 
 export const componentSchema = z.object({
   name: z.string().regex(/^[A-Za-z0-9._-]+$/, 'use letters, digits, ".", "_" or "-"'),
-  language: z.enum(['typescript', 'javascript', 'java', 'python', 'csharp', 'go', 'rust']).optional(),
-  framework: z.enum(['next', 'react', 'angular', 'node', 'express', 'nest', 'spring', 'django', 'fastapi', 'flask', 'aspnet', 'gin', 'chi', 'echo', 'fiber', 'axum', 'actix']).optional(),
+  language: z.enum(['typescript', 'javascript', 'java', 'python', 'csharp', 'go', 'rust', 'kotlin']).optional(),
+  framework: z.enum(['next', 'react', 'angular', 'node', 'express', 'nest', 'spring', 'django', 'fastapi', 'flask', 'aspnet', 'gin', 'chi', 'echo', 'fiber', 'axum', 'actix', 'ktor']).optional(),
   sourceRoots: z.array(z.string()).min(1),
   exclude: z.array(z.string()).default([]),
   pathMap: pathMapSchema.optional(),

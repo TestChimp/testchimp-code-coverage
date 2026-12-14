@@ -49,6 +49,11 @@ export interface UnitSpec {
   kind: UnitKind;
   /** Nodes whose tokens form the unit (e.g. decorators + method). Range spans all of them. */
   hashNodes: Node[];
+  /**
+   * Row where the body begins, for grammars without a `body` field. `null` means the unit has no
+   * separate body (bodyStartRel 0); left undefined, the engine looks for a `body` field.
+   */
+  bodyRow?: number | null;
 }
 
 export type Classification =
@@ -65,6 +70,11 @@ export type Classification =
       /** Class-level executable code outside members (e.g. decorators): feeds <class-init>. */
       triggerNodes?: Node[];
       extraUnits?: UnitSpec[];
+      /**
+       * Range of the synthetic `<class-init>`: the union of its own code nodes instead of the whole
+       * class (Kotlin: init blocks, property initializers and primary-constructor parameters).
+       */
+      initSpansNodes?: boolean;
     }
   | { t: 'opaque' }
   | { t: 'classInit' }
@@ -184,6 +194,7 @@ export function runEngine(root: Node, spec: LangSpec): RawUnit[] {
     nodes: Node[],
     ns: string | null,
     rangeNodes: Node[] = nodes,
+    bodyRowOverride?: number | null,
   ) {
     const { tokens, rows } = emit(nodes);
     let start = Infinity;
@@ -194,7 +205,12 @@ export function runEngine(root: Node, spec: LangSpec): RawUnit[] {
       if (n.endPosition.column === 0 && e > n.startPosition.row) e -= 1;
       end = Math.max(end, e);
     }
-    const bodyRow = kind === 'module' || kind === 'class-init' || kind === 'template' ? null : findBodyRow(rangeNodes);
+    const bodyRow =
+      kind === 'module' || kind === 'class-init' || kind === 'template'
+        ? null
+        : bodyRowOverride !== undefined
+          ? bodyRowOverride
+          : findBodyRow(rangeNodes);
     const bodyStartRel = bodyRow === null ? 0 : Math.max(0, Math.min(bodyRow, end) - start);
     const codeRelLines = [...rows].filter((r) => r >= start && r <= end).map((r) => r - start).sort((a, b) => a - b);
     units.push({
@@ -213,7 +229,7 @@ export function runEngine(root: Node, spec: LangSpec): RawUnit[] {
   function addUnit(u: UnitSpec, ctx: Ctx) {
     const qual = [...ctx.chain, u.name].join('.');
     const signature = u.params === null ? qual : `${qual}(${u.params})`;
-    pushUnit(signature, qual, u.kind, u.hashNodes, ctx.ns);
+    pushUnit(signature, qual, u.kind, u.hashNodes, ctx.ns, u.hashNodes, u.bodyRow);
     for (const n of u.hashNodes) placeholders.set(n.id, signature);
   }
 
@@ -269,7 +285,7 @@ export function runEngine(root: Node, spec: LangSpec): RawUnit[] {
           // <class-init> hashes only the class's own executable code (field initializers, static
           // blocks, class decorators), and spans the whole class for line attribution.
           const qual = `${chain.join('.')}.<class-init>`;
-          pushUnit(qual, qual, 'class-init', inner.cls!.nodes, inner.ns, [c.outerNode]);
+          pushUnit(qual, qual, 'class-init', inner.cls!.nodes, inner.ns, c.initSpansNodes ? inner.cls!.nodes : [c.outerNode]);
         }
         return;
       }
