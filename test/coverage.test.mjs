@@ -17,7 +17,9 @@ import {
   offsetStates,
   orderedFunctionIds,
   parseCoberturaXml,
+  makeGoImportPathResolver,
   parseCoveragePyJson,
+  parseGoCoverProfile,
   parseJacocoXml,
   scanSource,
   v8ToLines,
@@ -349,4 +351,54 @@ test('pathMap rewrites containerized paths (longest prefix wins) and external so
   assert.ok(lc, `expected services/scriptservice/server.ts, got ${[...cov.keys()]}`);
   assert.ok(lc.covered.has(3), 'return "yes" covered');
   assert.ok(lc.executable.has(5) && !lc.covered.has(5), 'unreached return uncovered');
+});
+
+const goIdent = (p) => p;
+
+test('go profile: blocks to lines', () => {
+  const cov = parseGoCoverProfile(
+    'mode: atomic\nexample.com/svc/h.go:5.30,7.2 2 3\nexample.com/svc/h.go:9.30,11.2 1 0\n',
+    goIdent,
+  );
+  const lc = cov.get('example.com/svc/h.go');
+  assert.deepEqual([...lc.executable].sort((a, b) => a - b), [5, 6, 7, 9, 10, 11]);
+  assert.deepEqual([...lc.covered].sort((a, b) => a - b), [5, 6, 7]);
+});
+
+test('go profile: overlapping blocks OR', () => {
+  const a = parseGoCoverProfile('mode: set\nx/a.go:5.1,7.2 1 0\nx/a.go:7.5,8.2 1 2\n', goIdent).get('x/a.go');
+  assert.ok(a.covered.has(7));
+  assert.ok(!a.covered.has(5));
+  const b = parseGoCoverProfile('mode: set\nx/a.go:7.5,8.2 1 2\nx/a.go:5.1,7.2 1 0\n', goIdent).get('x/a.go');
+  assert.ok(b.covered.has(7));
+});
+
+test('go profile: deps dropped, malformed and blank lines skipped', () => {
+  const resolve = (p) => (p.startsWith('example.com/') ? p.slice('example.com/'.length) : null);
+  const cov = parseGoCoverProfile(
+    'mode: count\n\ngolang.org/x/net/http2/h.go:1.1,3.2 1 5\ngarbage\nexample.com/a.go:1.1,2.2 1 1\n',
+    resolve,
+  );
+  assert.deepEqual([...cov.keys()], ['a.go']);
+});
+
+test('go resolver: nested modules', () => {
+  const resolve = makeGoImportPathResolver(
+    [
+      { dir: '', module: 'example.com/mono' },
+      { dir: 'svc/billing', module: 'example.com/mono/svc/billing' },
+    ],
+    new Set(['svc/billing/b.go', 'web/w.go', 'x.go']),
+  );
+  assert.equal(resolve('example.com/mono/svc/billing/b.go'), 'svc/billing/b.go');
+  assert.equal(resolve('example.com/mono/web/w.go'), 'web/w.go');
+  assert.equal(resolve('example.com/mono/x.go'), 'x.go');
+  assert.equal(resolve('example.com/mono/missing.go'), null);
+  assert.equal(resolve('example.com/mono2/x.go'), null);
+  assert.equal(resolve('golang.org/x/net/a.go'), null);
+});
+
+test('go resolver: non-root module dir', () => {
+  const resolve = makeGoImportPathResolver([{ dir: 'svc', module: 'example.com/svc' }], new Set(['svc/h.go']));
+  assert.equal(resolve('example.com/svc/h.go'), 'svc/h.go');
 });

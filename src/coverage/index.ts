@@ -12,4 +12,4 @@ export {
   type UnitEvidence,
 } from './evidence.js';
 export { buildTestBitsets, decodeBitset, encodeBitset, orderedFunctionIds, type TestBitsets } from './bitset.js';
-export { readGoModules, type GoModule } from './goprofile.js';
+export { makeGoImportPathResolver, parseGoCoverProfile, readGoModules, type GoModule } from './goprofile.js';
