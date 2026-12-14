@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultExec, type Exec } from './exec.js';
 
@@ -79,6 +80,8 @@ export async function rustProfrawToLcov(
   if (profraws.length === 0) throw new RustProfileMismatchError('no profile can be merged: no .profraw files were given', 'no-profile');
   const exec = opts.exec ?? defaultExec;
   const tools = opts.tools ?? (await findLlvmTools({ exec }));
+  // llvm-profdata does not create missing parent directories of -o.
+  await mkdir(workDir, { recursive: true });
   const merged = join(workDir, 'merged.profdata');
   const wrap = (e: unknown): never => {
     throw new RustProfileMismatchError(e instanceof Error ? e.message : String(e));

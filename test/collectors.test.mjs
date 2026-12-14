@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -533,11 +533,12 @@ test('rust: profraw to lcov argument order', async () => {
     calls.push([cmd, ...args]);
     return { stdout: cmd === TOOLS.cov ? 'SF:/x/src/main.rs\nend_of_record\n' : '', stderr: '' };
   };
-  const lcov = await rustProfrawToLcov(['/p/a.profraw', '/p/b.profraw'], '/b/app', '/w', { exec, tools: TOOLS });
+  const w = mkdtempSync(join(tmpdir(), 'rustw-'));
+  const lcov = await rustProfrawToLcov(['/p/a.profraw', '/p/b.profraw'], '/b/app', w, { exec, tools: TOOLS });
   assert.equal(lcov, 'SF:/x/src/main.rs\nend_of_record\n');
   assert.deepEqual(calls, [
-    ['/t/llvm-profdata', 'merge', '-sparse', '/p/a.profraw', '/p/b.profraw', '-o', '/w/merged.profdata'],
-    ['/t/llvm-cov', 'export', '--check-binary-ids', '-format=lcov', '-instr-profile=/w/merged.profdata', '-ignore-filename-regex=(\\.cargo/registry|/rustc/)', '/b/app'],
+    ['/t/llvm-profdata', 'merge', '-sparse', '/p/a.profraw', '/p/b.profraw', '-o', join(w, 'merged.profdata')],
+    ['/t/llvm-cov', 'export', '--check-binary-ids', '-format=lcov', `-instr-profile=${join(w, 'merged.profdata')}`, '-ignore-filename-regex=(\\.cargo/registry|/rustc/)', '/b/app'],
   ]);
   assert.ok(calls[1].includes('--check-binary-ids'));
 });
@@ -557,7 +558,7 @@ test('rust: llvm failures are RustProfileMismatchError with a cause', async () =
       if ((failing === 'profdata') === (cmd === TOOLS.profdata)) throw new Error(text);
       return { stdout: '', stderr: '' };
     };
-    await assert.rejects(rustProfrawToLcov(['/p/a.profraw'], '/b/app', '/w', { exec, tools: TOOLS }), (e) => {
+    await assert.rejects(rustProfrawToLcov(['/p/a.profraw'], '/b/app', mkdtempSync(join(tmpdir(), 'rustw-')), { exec, tools: TOOLS }), (e) => {
       assert.ok(e instanceof RustProfileMismatchError);
       assert.equal(e.cause, cause);
       assert.equal(e.llvmText, text);
@@ -567,7 +568,48 @@ test('rust: llvm failures are RustProfileMismatchError with a cause', async () =
     });
     if (failing === 'cov') assert.ok(calls[1].includes('--check-binary-ids'));
   }
-  await assert.rejects(rustProfrawToLcov([], '/b/app', '/w', { exec: async () => ({ stdout: '', stderr: '' }), tools: TOOLS }), (e) => e instanceof RustProfileMismatchError && e.cause === 'no-profile');
+  await assert.rejects(rustProfrawToLcov([], '/b/app', mkdtempSync(join(tmpdir(), 'rustw-')), { exec: async () => ({ stdout: '', stderr: '' }), tools: TOOLS }), (e) => e instanceof RustProfileMismatchError && e.cause === 'no-profile');
+});
+
+test('rust: creates the work dir (nested, not yet existing) before merging', async () => {
+  const work = join(mkdtempSync(join(tmpdir(), 'rustw-')), 'a', 'out');
+  assert.ok(!existsSync(work));
+  const seen = [];
+  const exec = async (cmd) => {
+    seen.push([cmd, existsSync(work)]);
+    return { stdout: '', stderr: '' };
+  };
+  await rustProfrawToLcov(['/p/a.profraw'], '/b/app', work, { exec, tools: TOOLS });
+  assert.deepEqual(seen, [[TOOLS.profdata, true], [TOOLS.cov, true]]);
+});
+
+test('rust: an empty profile list does not create the work dir', async () => {
+  const work = join(mkdtempSync(join(tmpdir(), 'rustw-')), 'never', 'out');
+  await assert.rejects(rustProfrawToLcov([], '/b/app', work, { exec: async () => ({ stdout: '', stderr: '' }), tools: TOOLS }), RustProfileMismatchError);
+  assert.ok(!existsSync(join(work, '..')));
+});
+
+let rustTools = null;
+try {
+  rustTools = await findLlvmTools();
+  execFileSync('rustc', ['--version'], { stdio: 'ignore' });
+} catch {
+  rustTools = null;
+}
+
+test('rust: real llvm tools, profraw to lcov into a missing work dir', { skip: !rustTools && 'llvm-tools/rustc not available (rustup component add llvm-tools-preview)' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rustreal-'));
+  writeFileSync(join(dir, 'a.rs'), 'fn main() { let n = std::env::args().count(); if n > 5 { println!("many"); } else { println!("few"); } }\n');
+  const bin = join(dir, 'a');
+  execFileSync('rustc', ['-C', 'instrument-coverage', '-C', 'codegen-units=1', 'a.rs', '-o', bin], { cwd: dir, stdio: 'pipe' });
+  const prof = join(dir, 'prof');
+  mkdirSync(prof);
+  execFileSync(bin, [], { env: { ...process.env, LLVM_PROFILE_FILE: join(prof, 'a-%p.profraw') }, stdio: 'pipe' });
+  const work = join(dir, 'does', 'not', 'exist');
+  const lcov = await rustProfrawToLcov([join(prof, readdirSync(prof)[0])], bin, work, { tools: rustTools });
+  assert.match(lcov, /^SF:/m);
+  assert.match(lcov, /^DA:\d+,\d+/m);
+  assert.ok(existsSync(join(work, 'merged.profdata')));
 });
 
 test('rust: snapshot names', () => {
