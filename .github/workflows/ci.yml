@@ -23,3 +23,27 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+
+  # Go end-to-end example (examples/go-react). This job follows the PUBLISHED-package flow: it installs
+  # @testchimp/code-coverage, @testchimp/playwright and @testchimp/cli from npm and fetches
+  # github.com/TestChimp/testchimp-go-cover from the Go module proxy. It stays red until those packages and the
+  # Go module tag are RELEASED with Go support (code-coverage 0.2.0, playwright 0.7.0, cli 2.4.0, go-cover v0.1.0).
+  # Before then, run it locally with examples/go-react/scripts/local-link.sh.
+  example-go:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/go-react
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: npm install
+      - run: npx playwright install --with-deps chromium
+      - run: npm test

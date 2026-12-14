@@ -1,0 +1,23 @@
+{
+  "name": "testchimp-example-go-react",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "build": "node build.mjs",
+    "e2e": "npm run build && playwright test",
+    "test": "node scripts/acceptance.mjs"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0",
+    "@testchimp/cli": "^2.4.0",
+    "@testchimp/code-coverage": "^0.2.0",
+    "@testchimp/playwright": "^0.7.0",
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "esbuild": "^0.24.0"
+  }
+}
