@@ -31,6 +31,10 @@ import {
   goCovdataTextfmt,
   dockerCopyOut,
   GO_SNAPSHOT_NAMES,
+  RUST_SNAPSHOT_NAMES,
+  RustProfileMismatchError,
+  findLlvmTools,
+  rustProfrawToLcov,
 } from '../dist/index.js';
 import { createServer } from 'node:http';
 import { rmSync } from 'node:fs';
@@ -487,4 +491,87 @@ test('docker: dockerCopyOut resolves the selector then docker cp', async () => {
     ['docker', 'compose', 'ps', '-q', 'api'],
     ['docker', 'cp', 'cid123:/cov', '/host/dest'],
   ]);
+});
+
+const TOOLS = { profdata: '/t/llvm-profdata', cov: '/t/llvm-cov' };
+
+test('rust tools: env override and sysroot lookup', async () => {
+  const env = await findLlvmTools({ env: { LLVM_PROFDATA: '/a/p', LLVM_COV: '/a/c' }, exec: async () => { throw new Error('unused'); } });
+  assert.deepEqual(env, { profdata: '/a/p', cov: '/a/c' });
+  const sysroot = mkdtempSync(join(tmpdir(), 'tc-sysroot-'));
+  const bin = join(sysroot, 'lib', 'rustlib', 'x86_64-unknown-linux-gnu', 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'llvm-profdata'), '');
+  writeFileSync(join(bin, 'llvm-cov'), '');
+  const calls = [];
+  const exec = async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    return args[0] === '--print' ? { stdout: `${sysroot}\n`, stderr: '' } : { stdout: 'rustc 1.97.0\nhost: x86_64-unknown-linux-gnu\nrelease: 1.97.0\n', stderr: '' };
+  };
+  const found = await findLlvmTools({ env: {}, exec });
+  assert.deepEqual(found, { profdata: join(bin, 'llvm-profdata'), cov: join(bin, 'llvm-cov') });
+  assert.deepEqual(calls, [['rustc', '--print', 'sysroot'], ['rustc', '-vV']]);
+});
+
+test('rust tools: missing gives the rustup message', async () => {
+  const sysroot = mkdtempSync(join(tmpdir(), 'tc-sysroot-'));
+  const exec = async (cmd, args) =>
+    args[0] === '--print' ? { stdout: sysroot, stderr: '' } : { stdout: 'host: x86_64-unknown-linux-gnu\n', stderr: '' };
+  const msg = 'llvm tools not found: rustup component add llvm-tools-preview (they must come from the toolchain that built the binary)';
+  await assert.rejects(findLlvmTools({ env: {}, exec }), { message: msg });
+  await assert.rejects(findLlvmTools({ env: {}, exec: async () => { throw new Error('rustc not found'); } }), { message: msg });
+});
+
+test('rust tools: only one of LLVM_PROFDATA and LLVM_COV set is an error', async () => {
+  await assert.rejects(findLlvmTools({ env: { LLVM_PROFDATA: '/a/p' } }), { message: 'set both LLVM_PROFDATA and LLVM_COV' });
+  await assert.rejects(findLlvmTools({ env: { LLVM_COV: '/a/c' } }), { message: 'set both LLVM_PROFDATA and LLVM_COV' });
+});
+
+test('rust: profraw to lcov argument order', async () => {
+  const calls = [];
+  const exec = async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    return { stdout: cmd === TOOLS.cov ? 'SF:/x/src/main.rs\nend_of_record\n' : '', stderr: '' };
+  };
+  const lcov = await rustProfrawToLcov(['/p/a.profraw', '/p/b.profraw'], '/b/app', '/w', { exec, tools: TOOLS });
+  assert.equal(lcov, 'SF:/x/src/main.rs\nend_of_record\n');
+  assert.deepEqual(calls, [
+    ['/t/llvm-profdata', 'merge', '-sparse', '/p/a.profraw', '/p/b.profraw', '-o', '/w/merged.profdata'],
+    ['/t/llvm-cov', 'export', '--check-binary-ids', '-format=lcov', '-instr-profile=/w/merged.profdata', '-ignore-filename-regex=(\\.cargo/registry|/rustc/)', '/b/app'],
+  ]);
+  assert.ok(calls[1].includes('--check-binary-ids'));
+});
+
+test('rust: llvm failures are RustProfileMismatchError with a cause', async () => {
+  const cases = [
+    ['binary-mismatch', 'cov', "error: failed to load coverage: '/w/merged.profdata': Missing binary ID: 1f3215664f8f1c5d51ad710eca79831d9f791aee\nerror: could not load coverage information", /rebuilt|different binary/],
+    ['version-mismatch', 'profdata', 'warning: old.profraw: raw profile version mismatch: Profile uses raw profile format version = 8; expected version = 10\nPLEASE update this tool to version in the raw profile, or regenerate raw profile with expected version.\nerror: no profile can be merged', /different toolchain/],
+    ['not-instrumented', 'cov', "error: failed to load coverage: '/b/app': no coverage data found\nerror: could not load coverage information", /instrument-coverage/],
+    ['no-profile', 'profdata', 'warning: junk.profraw: truncated profile data\nerror: no profile can be merged', /empty|gracefully/],
+    ['other', 'cov', "error: /b/app: The file was not recognized as a valid object file", /could not read/],
+  ];
+  for (const [cause, failing, text, human] of cases) {
+    const calls = [];
+    const exec = async (cmd, args) => {
+      calls.push([cmd, ...args]);
+      if ((failing === 'profdata') === (cmd === TOOLS.profdata)) throw new Error(text);
+      return { stdout: '', stderr: '' };
+    };
+    await assert.rejects(rustProfrawToLcov(['/p/a.profraw'], '/b/app', '/w', { exec, tools: TOOLS }), (e) => {
+      assert.ok(e instanceof RustProfileMismatchError);
+      assert.equal(e.cause, cause);
+      assert.equal(e.llvmText, text);
+      assert.match(e.message, human);
+      assert.ok(e.message.includes(text));
+      return true;
+    });
+    if (failing === 'cov') assert.ok(calls[1].includes('--check-binary-ids'));
+  }
+  await assert.rejects(rustProfrawToLcov([], '/b/app', '/w', { exec: async () => ({ stdout: '', stderr: '' }), tools: TOOLS }), (e) => e instanceof RustProfileMismatchError && e.cause === 'no-profile');
+});
+
+test('rust: snapshot names', () => {
+  assert.ok(RUST_SNAPSHOT_NAMES.test('2806-1997848182653479398_0.profraw'));
+  assert.ok(!RUST_SNAPSHOT_NAMES.test('../x.profraw'));
+  assert.ok(!RUST_SNAPSHOT_NAMES.test('a.txt'));
 });

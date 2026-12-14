@@ -178,3 +178,17 @@ test('config: go-cover', () => {
   assert.ok(parse({ type: 'go-cover', endpoint: '127.0.0.1:9000' }));
   assert.ok(parse({ type: 'go-cover', mode: 'deferred', coverDir: '.cov', container: 'c', containerCoverDir: '/cov' }));
 });
+
+test('config: rust-llvm-cov refinements', () => {
+  const parse = (c) => parseCodeCoverageConfig({ schemaVersion: 1, components: [{ name: 'a', sourceRoots: ['x'], collectors: [c] }] });
+  const ok = { type: 'rust-llvm-cov', endpoint: '127.0.0.1:9000', binary: 'target/debug/app' };
+  assert.throws(() => parse({ ...ok, endpoint: undefined }), /rust-llvm-cov mode "live" needs "endpoint"/);
+  assert.throws(() => parse({ ...ok, mode: 'deferred' }), /rust-llvm-cov mode "deferred" needs "profileDir"/);
+  assert.throws(() => parse({ ...ok, binary: undefined }), /rust-llvm-cov needs "binary", or "container" together with "containerBinaryPath"/);
+  assert.throws(() => parse({ ...ok, binary: undefined, container: 'c' }), /needs "binary", or "container" together with "containerBinaryPath"/);
+  assert.throws(() => parse({ ...ok, containerProfileDir: '/prof' }), /rust-llvm-cov "containerProfileDir" needs "container"/);
+  assert.ok(parse(ok));
+  const live = parse({ type: 'rust-llvm-cov', endpoint: '127.0.0.1:9000', binary: 'b' }).components[0].collectors[0];
+  assert.equal(live.mode, 'live');
+  assert.ok(parse({ type: 'rust-llvm-cov', mode: 'deferred', profileDir: '.cov', container: 'c', containerBinaryPath: '/app/b', containerProfileDir: '/prof' }));
+});

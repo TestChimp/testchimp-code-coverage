@@ -91,6 +91,32 @@ const goCoverCollectorSchema = z
     }
   });
 
+const rustLlvmCovCollectorSchema = z
+  .object({
+    type: z.literal('rust-llvm-cov'),
+    mode: z.enum(['live', 'deferred']).default('live'),
+    endpoint: z.string().min(1).optional(),
+    profileDir: z.string().min(1).optional(),
+    binary: z.string().min(1).optional(),
+    container: z.string().min(1).optional(),
+    containerBinaryPath: z.string().min(1).optional(),
+    containerProfileDir: z.string().min(1).optional(),
+    ...base,
+  })
+  .superRefine((val, ctx) => {
+    if (val.mode === 'deferred') {
+      if (!val.profileDir) ctx.addIssue({ code: 'custom', message: 'rust-llvm-cov mode "deferred" needs "profileDir"' });
+    } else if (!val.endpoint) {
+      ctx.addIssue({ code: 'custom', message: 'rust-llvm-cov mode "live" needs "endpoint"' });
+    }
+    if (!val.binary && !(val.container && val.containerBinaryPath)) {
+      ctx.addIssue({ code: 'custom', message: 'rust-llvm-cov needs "binary", or "container" together with "containerBinaryPath"' });
+    }
+    if (val.containerProfileDir && !val.container) {
+      ctx.addIssue({ code: 'custom', message: 'rust-llvm-cov "containerProfileDir" needs "container"' });
+    }
+  });
+
 export const collectorSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('browser'), sourceMaps: sourceMapsSchema.optional(), ...base }),
   z.object({
@@ -102,6 +128,7 @@ export const collectorSchema = z.discriminatedUnion('type', [
   jacocoCollectorSchema,
   dotnetCollectorSchema,
   goCoverCollectorSchema,
+  rustLlvmCovCollectorSchema,
   z.object({
     type: z.literal('coverage-py'),
     mode: z.literal('deferred').default('deferred'),

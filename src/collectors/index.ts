@@ -30,3 +30,12 @@ export { dotnetSnapshot, readCobertura, type DotnetSnapshotOptions } from './dot
 export { coveragePyReport, buildCoveragePyRcfile, type CoveragePyReportOptions } from './coveragepy.js';
 export { HelperError, helperStatus, helperReset, helperSnapshot, type HelperStatus } from './cover-helper.js';
 export { GO_SNAPSHOT_NAMES, goCovdataTextfmt } from './gocover.js';
+export {
+  RUST_SNAPSHOT_NAMES,
+  RustProfileMismatchError,
+  classifyLlvmError,
+  findLlvmTools,
+  rustProfrawToLcov,
+  type LlvmTools,
+  type RustProfileMismatchCause,
+} from './rustcov.js';
