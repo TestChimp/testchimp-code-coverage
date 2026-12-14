@@ -155,7 +155,15 @@ export async function inventoryAtCommit(
     for (const m of missing) {
       const key = `${m.language}:${m.blob}`;
       if (raws.has(key)) continue;
-      const raw = await scanRaw(m.language, contents.get(m.blob) ?? '', m.path);
+      let raw: RawFileInventory;
+      try {
+        raw = await scanRaw(m.language, contents.get(m.blob) ?? '', m.path);
+      } catch (e) {
+        // One pathological file (for example nesting deep enough to overflow the stack) must not abort the scan.
+        console.warn(`testchimp-code-coverage: could not scan ${m.path} (${(e as Error).message}); it is treated as having no functions`);
+        raws.set(key, { language: m.language, directive: null, edgeRuntime: false, units: [] });
+        continue;
+      }
       raws.set(key, raw);
       opts.cache?.set(m.blob, m.language, raw);
     }

@@ -49,6 +49,9 @@ export function makeGoImportPathResolver(
   };
 }
 
+/** A block longer than this is a malformed profile line (a real Go function is far shorter): its range is cut here. */
+const MAX_BLOCK_LINES = 100_000;
+
 const PROFILE_LINE = /^(.+):(\d+)\.(\d+),(\d+)\.(\d+) (\d+) (\d+)$/;
 
 /**
@@ -69,7 +72,8 @@ export function parseGoCoverProfile(text: string, resolve: (p: string) => string
     const path = resolve(m[1]);
     if (path == null) continue;
     const covered = Number(m[7]) > 0;
-    for (let l = start; l <= end; l++) addLine(out, path, l, covered);
+    const last = Math.min(end, start + MAX_BLOCK_LINES - 1);
+    for (let l = start; l <= last; l++) addLine(out, path, l, covered);
   }
   return out;
 }

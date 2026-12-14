@@ -29,8 +29,11 @@ jobs:
   # github.com/TestChimp/testchimp-go-cover from the Go module proxy. It stays red until those packages and the
   # Go module tag are RELEASED with Go support (code-coverage 0.2.0, playwright 0.6.0, cli 2.3.0, go-cover v0.1.0).
   # Before then, run it locally with examples/go-react/scripts/local-link.sh.
+  # The example jobs stay red until the packages, the Go module tag and the crate are published, so this one is
+  # continue-on-error for now. Change it back to blocking (remove continue-on-error) in the release PR.
   example-go:
     runs-on: ubuntu-latest
+    continue-on-error: true
     defaults:
       run:
         working-directory: examples/go-react
@@ -51,10 +54,13 @@ jobs:
   # Rust end-to-end example (examples/rust-axum-react). This job follows the PUBLISHED-package flow: it installs
   # @testchimp/code-coverage, @testchimp/playwright and @testchimp/cli from npm and fetches the testchimp-cover crate
   # from crates.io. It stays red until those packages and the crate are RELEASED with Rust support (code-coverage
-  # 0.2.0, playwright 0.7.0, cli 2.4.0, testchimp-cover 0.1.0).
+  # 0.3.0, playwright 0.7.0, cli 2.4.0, testchimp-cover 0.1.0).
   # Before then, run it locally with examples/rust-axum-react/scripts/local-link.sh.
+  # The example jobs stay red until the packages, the Go module tag and the crate are published, so this one is
+  # continue-on-error for now. Change it back to blocking (remove continue-on-error) in the release PR.
   example-rust:
     runs-on: ubuntu-latest
+    continue-on-error: true
     defaults:
       run:
         working-directory: examples/rust-axum-react
@@ -77,8 +83,11 @@ jobs:
   # installs @testchimp/code-coverage, @testchimp/playwright and @testchimp/cli from npm. It stays red until those
   # packages are RELEASED with Kotlin support (code-coverage 0.4.0, playwright 0.8.0, cli 2.5.0).
   # Before then, run it locally with examples/kotlin-spring-react/scripts/local-link.sh.
+  # The example jobs stay red until the packages, the Go module tag and the crate are published, so this one is
+  # continue-on-error for now. Change it back to blocking (remove continue-on-error) in the release PR.
   example-kotlin:
     runs-on: ubuntu-latest
+    continue-on-error: true
     defaults:
       run:
         working-directory: examples/kotlin-spring-react

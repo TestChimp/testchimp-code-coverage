@@ -158,6 +158,28 @@ describe('git layer', () => {
     assert.equal(await repo.isDirty(['apps/web']), false);
   });
 
+  test('a file whose scan overflows the stack degrades to zero units and a warning, not an aborted scan', async () => {
+    const deep = 'export function deep() { return ' + '['.repeat(30000) + ']'.repeat(30000) + '; }\n';
+    put('apps/web/deep.ts', deep);
+    put('apps/web/fine.ts', 'export function fine() {}\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'deep file');
+    const head = git('rev-parse', 'HEAD');
+    const warnings = [];
+    const orig = console.warn;
+    console.warn = (...a) => warnings.push(a.join(' '));
+    let files;
+    try {
+      files = await inventoryAtCommit(repo, head, { scope: makeScope(components), cache: new MemoryInventoryCache() });
+    } finally {
+      console.warn = orig;
+    }
+    assert.equal(files.get('apps/web/deep.ts').units.length, 0);
+    assert.equal(files.get('apps/web/fine.ts').units.length, 1);
+    assert.equal(warnings.filter((w) => w.includes('apps/web/deep.ts')).length, 1, JSON.stringify(warnings));
+    git('reset', '-q', '--hard', 'HEAD~1');
+  });
+
   test('missing commits are reported, not thrown', async () => {
     assert.equal(await repo.hasCommit('0'.repeat(40)), false);
     assert.equal(await repo.resolveCommit('no-such-ref'), null);

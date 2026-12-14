@@ -44,7 +44,7 @@ npm test
 
 ## Run it with the published packages
 
-Once the packages are released, `npm install && npm test` is enough. With no `.cargo/config.toml`, cargo fetches `testchimp-cover` from crates.io. The CI job `example-rust` does this. It stays red until `@testchimp/code-coverage` 0.2.0, `@testchimp/playwright` 0.7.0, `@testchimp/cli` 2.4.0 and `testchimp-cover` 0.1.0 are released.
+Once the packages are released, `npm install && npm test` is enough. With no `.cargo/config.toml`, cargo fetches `testchimp-cover` from crates.io. The CI job `example-rust` does this. It stays red until `@testchimp/code-coverage` 0.3.0, `@testchimp/playwright` 0.7.0, `@testchimp/cli` 2.4.0 and `testchimp-cover` 0.1.0 are released.
 
 ## Try it against your own project
 

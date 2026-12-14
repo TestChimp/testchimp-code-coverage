@@ -376,6 +376,16 @@ test('go profile: overlapping blocks OR', () => {
   assert.ok(b.covered.has(7));
 });
 
+test('go profile: a malformed huge end line is capped instead of spinning', () => {
+  const t0 = Date.now();
+  const cov = parseGoCoverProfile('mode: set\nx/a.go:1.1,4000000000.1 1 1\nx/b.go:5.1,6.2 1 1\n', goIdent);
+  assert.ok(Date.now() - t0 < 5000, 'returns promptly');
+  const a = cov.get('x/a.go');
+  assert.equal(a.executable.size, 100000);
+  assert.ok(a.executable.has(1) && a.executable.has(100000) && !a.executable.has(100001));
+  assert.deepEqual([...cov.get('x/b.go').executable].sort((x, y) => x - y), [5, 6], 'later blocks still parse');
+});
+
 test('go profile: deps dropped, malformed and blank lines skipped', () => {
   const resolve = (p) => (p.startsWith('example.com/') ? p.slice('example.com/'.length) : null);
   const cov = parseGoCoverProfile(
