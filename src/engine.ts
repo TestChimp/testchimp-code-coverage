@@ -86,6 +86,12 @@ export interface LangSpec {
   wrapChild?(parent: Node, child: Node): [string, string] | null;
   /** Top-level statements that never make a `<module>` unit by themselves (directives, docstrings, re-exports). */
   isTrivialStatement?(node: Node): boolean;
+  /**
+   * Split a top-level statement into the parts judged separately for `<module>` (Go: a grouped
+   * `var ( ... )` is one statement, but its func-valued specs are units and the rest is module
+   * code). Default: the statement itself.
+   */
+  moduleStatements?(node: Node): Node[];
   /** File-level package (Java). */
   packageOf?(root: Node): string | null;
 }
@@ -281,7 +287,8 @@ export function runEngine(root: Node, spec: LangSpec): RawUnit[] {
     for (const c of kids(n)) if (hasMarked(c)) return true;
     return false;
   };
-  const pureStatements = statements.filter(
+  const moduleStatements = spec.moduleStatements ? statements.flatMap((s) => spec.moduleStatements!(s)) : statements;
+  const pureStatements = moduleStatements.filter(
     (s) => !excluded.has(s.id) && !(spec.isTrivialStatement?.(s) ?? false) && !hasMarked(s),
   );
   if (pureStatements.length) pushUnit('<module>', '<module>', 'module', pureStatements, null, [root]);

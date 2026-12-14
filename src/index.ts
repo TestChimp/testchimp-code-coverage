@@ -1,7 +1,8 @@
 export * from './types.js';
 export { SCANNER_VERSION } from './version.js';
 export { functionIdFor, sha32 } from './hash.js';
-export { detectLanguage, scanSource, scanRaw, attachPath } from './scan.js';
+export { detectLanguage, isGeneratedGo, scanSource, scanRaw, attachPath } from './scan.js';
+export { goPackageFor } from './specs/go.js';
 export { GitRepo, type TreeEntry, type DiffEntry, type DiffStatus } from './git.js';
 export { FileInventoryCache, MemoryInventoryCache, defaultCacheDir, type InventoryCache } from './cache.js';
 export { inventoryAtCommit, type ScannedFile, type InventoryOptions } from './inventory.js';

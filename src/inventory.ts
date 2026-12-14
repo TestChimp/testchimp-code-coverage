@@ -1,8 +1,10 @@
 import { posix } from 'node:path';
 import type { InventoryCache } from './cache.js';
+import { readGoModules, type GoModule } from './coverage/goprofile.js';
 import type { GitRepo } from './git.js';
 import { attachPath, detectLanguage, scanRaw } from './scan.js';
 import type { ScopeMatch } from './scope.js';
+import { goPackageFor } from './specs/go.js';
 import type { FileInventory, Language, RawFileInventory } from './types.js';
 
 export interface ScannedFile extends FileInventory {
@@ -60,6 +62,33 @@ class PackageNames {
   }
 }
 
+/** Go import path of each Go file, from the `go.mod` files in the tree at the commit. */
+class GoPackages {
+  private mods: GoModule[] | null = null;
+  constructor(
+    private repo: GitRepo,
+    private tree: Map<string, string>,
+  ) {}
+
+  private async load(): Promise<GoModule[]> {
+    if (this.mods) return this.mods;
+    const files = [...this.tree.keys()].filter(
+      (p) => (p === 'go.mod' || p.endsWith('/go.mod')) && !p.startsWith('vendor/') && !p.includes('/vendor/'),
+    );
+    const blobs = await this.repo.readBlobs(files.map((p) => this.tree.get(p)!));
+    this.mods = readGoModules(files, (p) => blobs.get(this.tree.get(p)!) ?? null);
+    return this.mods;
+  }
+
+  /** Import path; the file's directory when no `go.mod` is at or above it. */
+  async nameFor(path: string): Promise<string | null> {
+    const pkg = goPackageFor(path, await this.load());
+    if (pkg) return pkg;
+    const dir = posix.dirname(path);
+    return dir === '.' ? null : dir;
+  }
+}
+
 function pythonPackage(path: string, sourceRoot: string): string | null {
   const rel = sourceRoot ? path.slice(sourceRoot.length + 1) : path;
   const dir = posix.dirname(rel);
@@ -107,12 +136,14 @@ export async function inventoryAtCommit(
   }
 
   const pkgs = new PackageNames(repo, tree);
+  const goPkgs = new GoPackages(repo, tree);
   const out = new Map<string, ScannedFile>();
   for (const t of todo) {
     const raw = raws.get(`${t.language}:${t.blob}`)!;
     let packageName: string | null = null;
     if (JS_LANGS.has(t.language)) packageName = (await pkgs.nameFor(t.path)) ?? t.scope.component.name;
     else if (t.language === 'python') packageName = pythonPackage(t.path, t.scope.sourceRoot);
+    else if (t.language === 'go') packageName = await goPkgs.nameFor(t.path);
     out.set(t.path, { ...attachPath(t.path, raw, packageName), blobSha: t.blob, componentName: t.scope.component.name });
   }
   return out;

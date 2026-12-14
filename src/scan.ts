@@ -2,6 +2,7 @@ import { runEngine, type LangSpec } from './engine.js';
 import { functionIdFor, hashTokens } from './hash.js';
 import { getParser } from './parser.js';
 import { csharpSpec } from './specs/csharp.js';
+import { goSpec } from './specs/go.js';
 import { javaSpec } from './specs/java.js';
 import { jsFileInfo, jsSpec } from './specs/js.js';
 import { pythonSpec } from './specs/python.js';
@@ -14,6 +15,7 @@ const SPECS: Record<Exclude<Language, 'angular-template'>, LangSpec> = {
   java: javaSpec,
   python: pythonSpec,
   csharp: csharpSpec,
+  go: goSpec,
 };
 
 /** Language from file extension. Returns null for files we don't scan. */
@@ -27,7 +29,38 @@ export function detectLanguage(path: string): Language | null {
   if (p.endsWith('.java')) return 'java';
   if (p.endsWith('.py')) return 'python';
   if (p.endsWith('.cs')) return 'csharp';
+  if (p.endsWith('.go')) return 'go';
   return null;
+}
+
+const GENERATED_GO = /^\/\/ Code generated .* DO NOT EDIT\.$/m;
+
+/**
+ * True when a Go file is generated: a `// Code generated … DO NOT EDIT.` line before the package
+ * clause (the Go convention). Such files yield zero units.
+ */
+export function isGeneratedGo(content: string): boolean {
+  const text = content.replace(/\r\n?/g, '\n');
+  // Blank out block comments (newlines kept) so neither a marker nor `package` inside one counts.
+  let header = '';
+  let i = 0;
+  while (i < text.length) {
+    if (text.startsWith('/*', i)) {
+      const end = text.indexOf('*/', i + 2);
+      const stop = end < 0 ? text.length : end + 2;
+      header += text.slice(i, stop).replace(/[^\n]/g, ' ');
+      i = stop;
+    } else if (text.startsWith('//', i)) {
+      const end = text.indexOf('\n', i);
+      const stop = end < 0 ? text.length : end;
+      header += text.slice(i, stop);
+      i = stop;
+    } else {
+      header += text[i++];
+    }
+  }
+  const pkg = /^[ \t]*package\s/m.exec(header);
+  return GENERATED_GO.test(pkg ? header.slice(0, pkg.index) : header);
 }
 
 /** Angular external template: one `<template>` unit covering the file. */
@@ -59,13 +92,16 @@ export async function scanRaw(language: Language, content: string): Promise<RawF
   if (language === 'angular-template') {
     return { language, directive: null, edgeRuntime: false, units: scanAngularTemplate(content) };
   }
+  if (language === 'go' && isGeneratedGo(content)) {
+    return { language, directive: null, edgeRuntime: false, units: [] };
+  }
   const parser = await getParser(language);
   const tree = parser.parse(content);
   if (!tree) throw new Error(`tree-sitter failed to parse ${language} source`);
   try {
     const units = runEngine(tree.rootNode, SPECS[language]);
     const info =
-      language === 'java' || language === 'python' || language === 'csharp'
+      language === 'java' || language === 'python' || language === 'csharp' || language === 'go'
         ? { directive: null, edgeRuntime: false }
         : jsFileInfo(tree.rootNode);
     return { language, ...info, units };

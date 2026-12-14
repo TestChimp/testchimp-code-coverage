@@ -22,6 +22,9 @@ export const DEFAULT_EXCLUDES = [
   '**/migrations/**',
   '**/__generated__/**',
   '**/*.min.js',
+  '**/*_test.go',
+  '**/vendor/**',
+  '**/testdata/**',
 ];
 
 export interface ComponentScope {

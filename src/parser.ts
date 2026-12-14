@@ -11,6 +11,7 @@ const GRAMMAR_FILES: Record<Exclude<Language, 'angular-template'>, string> = {
   java: 'tree-sitter-java.wasm',
   python: 'tree-sitter-python.wasm',
   csharp: 'tree-sitter-c_sharp.wasm',
+  go: 'tree-sitter-go.wasm',
 };
 
 function grammarsDir(): string {

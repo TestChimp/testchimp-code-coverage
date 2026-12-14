@@ -1,4 +1,4 @@
-export type Language = 'typescript' | 'tsx' | 'javascript' | 'java' | 'python' | 'csharp' | 'angular-template';
+export type Language = 'typescript' | 'tsx' | 'javascript' | 'java' | 'python' | 'csharp' | 'go' | 'angular-template';
 
 export type UnitKind =
   | 'function'
