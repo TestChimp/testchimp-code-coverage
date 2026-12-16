@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.1
+
+### Added
+
+- Component `testReports` for unit and integration coverage. Older configs that only list `collectors` stay valid, and older libraries ignore the new key.
+- `parseIstanbulJson`, lcov `FNDA` / Istanbul `f` function hits, and `applyFunctionHits`, so an imported function that never ran is not counted as covered from its declaration line.
+- `createJvmPackageIndex`, shared with the Playwright reporter.
+- `readTestReport` converts each JaCoCo exec file on its own and merges the line maps. The converted XML is written under the temp directory, not beside the exec file.
+- Function hits from several Istanbul or lcov files keep the highest count, so a later report that called a function is not overwritten by an earlier zero.
+- `testReports.format` also accepts `coverage-py-json`, `cobertura` and `go-coverprofile`. A report `path` may be a file, a directory, or a glob with `*` and `**`.
+
 ## 0.4.0
 
 ### Added

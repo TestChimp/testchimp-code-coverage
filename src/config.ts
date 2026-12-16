@@ -141,6 +141,23 @@ export const collectorSchema = z.discriminatedUnion('type', [
   }),
 ]);
 
+const testReportLayerSchema = z.enum(['unit', 'integration']);
+
+/** Unit and integration reports. Kept off `collectors` so older libraries still accept the config. */
+export const testReportSchema = z
+  .object({
+    layers: z.array(testReportLayerSchema).min(1),
+    format: z.enum(['jacoco-exec', 'istanbul', 'lcov', 'coverage-py-json', 'cobertura', 'go-coverprofile']),
+    path: z.string().min(1),
+    classesDirs: z.array(z.string().min(1)).optional(),
+    baseDir: z.string().min(1).optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.format === 'jacoco-exec' && !val.classesDirs?.length) {
+      ctx.addIssue({ code: 'custom', message: 'jacoco-exec needs "classesDirs"' });
+    }
+  });
+
 export const componentSchema = z.object({
   name: z.string().regex(/^[A-Za-z0-9._-]+$/, 'use letters, digits, ".", "_" or "-"'),
   language: z.enum(['typescript', 'javascript', 'java', 'python', 'csharp', 'go', 'rust', 'kotlin']).optional(),
@@ -149,6 +166,7 @@ export const componentSchema = z.object({
   exclude: z.array(z.string()).default([]),
   pathMap: pathMapSchema.optional(),
   collectors: z.array(collectorSchema).default([]),
+  testReports: z.array(testReportSchema).default([]),
 });
 
 export const codeCoverageConfigSchema = z.object({
@@ -161,6 +179,8 @@ export const codeCoverageConfigSchema = z.object({
 export type CodeCoverageConfig = z.infer<typeof codeCoverageConfigSchema>;
 export type ComponentConfig = z.infer<typeof componentSchema>;
 export type CollectorConfig = z.infer<typeof collectorSchema>;
+export type TestReportConfig = z.infer<typeof testReportSchema>;
+export type TestReportLayer = z.infer<typeof testReportLayerSchema>;
 
 export const DEFAULT_CONFIG_PATH = '.testchimp/coverage.json';
 

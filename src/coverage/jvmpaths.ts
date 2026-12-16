@@ -27,6 +27,60 @@ const baseName = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
  * the component roots whose base name is `Foo.kt`. Returns the one candidate that declares `com.acme.orders`
  * (a report path with no `/` is the default package, `''`), or null when none or more than one does.
  */
+export interface JvmPackageIndex {
+  prepare(reportPaths: string[]): Promise<void>;
+  lookup(reportPath: string): string | null;
+}
+
+/**
+ * Resolves JaCoCo report paths whose folder differs from the class package. `read` returns file contents
+ * at the build commit.
+ */
+export function createJvmPackageIndex(
+  roots: string[],
+  repoFiles: Set<string>,
+  read: (paths: string[]) => Promise<Map<string, string>>,
+): JvmPackageIndex {
+  const byName = new Map<string, string[]>();
+  for (const f of repoFiles) {
+    if (!/\.(kt|java)$/.test(f) || !roots.some((r) => underRoot(f, r))) continue;
+    const name = f.slice(f.lastIndexOf('/') + 1);
+    const list = byName.get(name);
+    if (list) list.push(f);
+    else byName.set(name, [f]);
+  }
+  const packages = new Map<string, string | null>();
+  const decisions = new Map<string, string | null>();
+  const norm = (p: string) => p.replace(/\\/g, '/').replace(/^\/+/, '');
+  return {
+    async prepare(reportPaths) {
+      const wanted = [...new Set(reportPaths.map(norm))].filter((p) => /\.(kt|java)$/.test(p));
+      const need = new Set<string>();
+      for (const p of wanted) {
+        for (const f of byName.get(p.slice(p.lastIndexOf('/') + 1)) ?? []) {
+          if (!packages.has(f)) need.add(f);
+        }
+      }
+      if (need.size) {
+        const got = await read([...need]);
+        for (const f of need) packages.set(f, readJvmPackage(got.get(f)));
+      }
+      for (const p of wanted) {
+        const cands = byName.get(p.slice(p.lastIndexOf('/') + 1)) ?? [];
+        decisions.set(p, resolveJvmSourceByPackage(p, cands, (f) => packages.get(f) ?? null));
+      }
+    },
+    lookup(reportPath) {
+      return decisions.get(norm(reportPath)) ?? null;
+    },
+  };
+}
+
+function underRoot(file: string, root: string): boolean {
+  const r = root.replace(/\/+$/, '');
+  return !r || r === '.' || file === r || file.startsWith(r + '/');
+}
+
 export function resolveJvmSourceByPackage(
   reportPath: string,
   candidates: string[],

@@ -20,6 +20,7 @@ export {
   codeCoverageConfigSchema,
   componentSchema,
   collectorSchema,
+  testReportSchema,
   parseCodeCoverageConfig,
   loadCodeCoverageConfig,
   ConfigError,
@@ -27,6 +28,8 @@ export {
   type CodeCoverageConfig,
   type ComponentConfig,
   type CollectorConfig,
+  type TestReportConfig,
+  type TestReportLayer,
 } from './config.js';
 export * from './coverage/index.js';
 export * from './collectors/index.js';

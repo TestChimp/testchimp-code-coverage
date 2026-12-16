@@ -104,16 +104,52 @@ export function parseCoveragePyJson(json: string | any, resolve: ResolvePath): C
  * instantiation): a line is covered if any `DA` for it has a count above 0. Malformed lines are
  * skipped.
  */
+export interface FunctionHit {
+  name: string;
+  line: number;
+  hits: number;
+}
+
+export interface ParsedReport {
+  coverage: CoverageByPath;
+  /** Present only when the report recorded function hits. A hit count of 0 means the function never ran. */
+  functionHits: Map<string, FunctionHit[]>;
+}
+
 export function parseLcov(text: string, resolve: ResolvePath): CoverageByPath {
+  return parseLcovReport(text, resolve).coverage;
+}
+
+export function parseLcovReport(text: string, resolve: ResolvePath): ParsedReport {
   const out: CoverageByPath = new Map();
+  const functionHits = new Map<string, FunctionHit[]>();
   let path: string | null = null;
+  const fnLines = new Map<string, number>();
   for (const raw of text.split('\n')) {
     const line = raw.trim();
     if (line === 'end_of_record') {
       path = null;
+      fnLines.clear();
     } else if (line.startsWith('SF:')) {
       const sf = line.slice(3).trim();
       path = sf ? resolve(sf) : null;
+      fnLines.clear();
+    } else if (path && line.startsWith('FN:')) {
+      const comma = line.indexOf(',');
+      if (comma < 0) continue;
+      const lineNo = Number(line.slice(3, comma));
+      const name = line.slice(comma + 1);
+      if (Number.isInteger(lineNo) && lineNo >= 1 && name) fnLines.set(name, lineNo);
+    } else if (path && line.startsWith('FNDA:')) {
+      const comma = line.indexOf(',');
+      if (comma < 0) continue;
+      const hits = Number(line.slice(5, comma));
+      const name = line.slice(comma + 1);
+      const lineNo = fnLines.get(name);
+      if (!name || lineNo == null || Number.isNaN(hits)) continue;
+      const list = functionHits.get(path) ?? [];
+      list.push({ name, line: lineNo, hits });
+      functionHits.set(path, list);
     } else if (path && line.startsWith('DA:')) {
       const parts = line.slice(3).split(',');
       if (parts.length < 2) continue;
@@ -123,5 +159,84 @@ export function parseLcov(text: string, resolve: ResolvePath): CoverageByPath {
       addLine(out, path, lineNo, count > 0);
     }
   }
-  return out;
+  return { coverage: out, functionHits };
+}
+
+/**
+ * Istanbul `coverage-final.json`. Line hits come from `statementMap` start lines and the matching `s` count.
+ * Function hits come from `f` when that map is present.
+ */
+export function parseIstanbulJson(json: string | any, resolve: ResolvePath): ParsedReport {
+  const data = typeof json === 'string' ? JSON.parse(json) : json;
+  const coverage: CoverageByPath = new Map();
+  const functionHits = new Map<string, FunctionHit[]>();
+  for (const [rawPath, file] of Object.entries<any>(data ?? {})) {
+    const path = resolve(file?.path || rawPath);
+    if (!path || !file) continue;
+    const statements = file.statementMap ?? {};
+    const counts = file.s ?? {};
+    for (const [id, loc] of Object.entries<any>(statements)) {
+      const line = Number(loc?.start?.line);
+      if (!Number.isInteger(line) || line < 1) continue;
+      addLine(coverage, path, line, Number(counts[id] ?? 0) > 0);
+    }
+    if (file.f && typeof file.f === 'object') {
+      const hits: FunctionHit[] = [];
+      for (const [id, fn] of Object.entries<any>(file.fnMap ?? {})) {
+        const line = Number(fn?.decl?.start?.line ?? fn?.loc?.start?.line);
+        if (!Number.isInteger(line) || line < 1) continue;
+        hits.push({ name: String(fn?.name ?? id), line, hits: Number(file.f[id] ?? 0) });
+      }
+      if (hits.length) functionHits.set(path, hits);
+    }
+  }
+  return { coverage, functionHits };
+}
+
+/**
+ * A function whose hit count is 0 contributes no covered lines, even when its declaration line ran at import.
+ * Lines that belong only to that function are dropped from `covered`. Shared lines stay covered when another
+ * called function also owns them.
+ */
+/** Later reports can call a function the first report only imported. Keep the highest hit count per name and line. */
+export function mergeFunctionHits(
+  into: Map<string, FunctionHit[]>,
+  from: Map<string, FunctionHit[]>,
+): Map<string, FunctionHit[]> {
+  for (const [path, hits] of from) {
+    const cur = into.get(path) ?? [];
+    const byKey = new Map<string, FunctionHit>();
+    for (const hit of [...cur, ...hits]) {
+      const key = `${hit.line}\0${hit.name}`;
+      const prev = byKey.get(key);
+      if (!prev || hit.hits > prev.hits) byKey.set(key, hit);
+    }
+    into.set(path, [...byKey.values()]);
+  }
+  return into;
+}
+
+export function applyFunctionHits(
+  coverage: CoverageByPath,
+  functionHits: Map<string, FunctionHit[]>,
+  unitsByPath: Map<string, { startLine: number; endLine: number }[]>,
+): CoverageByPath {
+  for (const [path, hits] of functionHits) {
+    const lc = coverage.get(path);
+    const units = unitsByPath.get(path);
+    if (!lc || !units?.length) continue;
+    const calledLines = new Set<number>();
+    const uncalled = new Set<number>();
+    for (const unit of units) {
+      const hit = hits.find((h) => h.line >= unit.startLine && h.line <= unit.endLine)
+        ?? hits.find((h) => h.line === unit.startLine);
+      if (!hit) continue;
+      const target = hit.hits > 0 ? calledLines : uncalled;
+      for (let line = unit.startLine; line <= unit.endLine; line++) target.add(line);
+    }
+    for (const line of uncalled) {
+      if (!calledLines.has(line)) lc.covered.delete(line);
+    }
+  }
+  return coverage;
 }
