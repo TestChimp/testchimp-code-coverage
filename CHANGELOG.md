@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0
+
+### Added
+
+- `v8ToLines` takes an optional `prepCache` (`createV8PrepCache()`). Each script's source map is parsed and walked once per cache instead of once per call, so converting many tests that load the same bundle no longer repeats the bundle-sized work for every test.
+- `EvidenceAccumulator`: merges evidence one test at a time, costing the size of each test rather than the size of everything merged so far. `mergeEvidence` uses it.
+
+### Changed
+
+- `inventoryAtCommit` reads the `package.json`, `go.mod` and `Cargo.toml` files of a commit once, not on every call.
+
 ## 0.4.1
 
 ### Added

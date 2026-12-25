@@ -115,6 +115,18 @@ class RustPackages {
   }
 }
 
+/** Keyed by the tree map `lsTree` caches per commit, so repeated calls at one commit read manifests once. */
+const lookupsByTree = new WeakMap<Map<string, string>, { pkgs: PackageNames; goPkgs: GoPackages; rustPkgs: RustPackages }>();
+
+function packageLookupsFor(repo: GitRepo, tree: Map<string, string>) {
+  let l = lookupsByTree.get(tree);
+  if (!l) {
+    l = { pkgs: new PackageNames(repo, tree), goPkgs: new GoPackages(repo, tree), rustPkgs: new RustPackages(repo, tree) };
+    lookupsByTree.set(tree, l);
+  }
+  return l;
+}
+
 function pythonPackage(path: string, sourceRoot: string): string | null {
   const rel = sourceRoot ? path.slice(sourceRoot.length + 1) : path;
   const dir = posix.dirname(rel);
@@ -169,9 +181,7 @@ export async function inventoryAtCommit(
     }
   }
 
-  const pkgs = new PackageNames(repo, tree);
-  const goPkgs = new GoPackages(repo, tree);
-  const rustPkgs = new RustPackages(repo, tree);
+  const { pkgs, goPkgs, rustPkgs } = packageLookupsFor(repo, tree);
   const out = new Map<string, ScannedFile>();
   for (const t of todo) {
     const raw = raws.get(`${t.language}:${t.blob}`)!;

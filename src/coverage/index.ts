@@ -1,7 +1,16 @@
 export { applyPathMap, mergePathMaps, normalizeSourcePath, type NormalizePathOptions } from './paths.js';
 export { extractSourceMapRef, loadSourceMap, fileUrlOf, type LoadedMap, type MapIO, type SourceMapRef } from './sourcemap.js';
 export { addLine, emptyLineCoverage, mergeCoverage, type CoverageByPath, type LineCoverage } from './lines.js';
-export { lineStarts, functionDepth, offsetStates, v8ToLines, type V8ConvertOptions, type V8Script } from './v8.js';
+export {
+  createV8PrepCache,
+  lineStarts,
+  functionDepth,
+  offsetStates,
+  v8ToLines,
+  type V8ConvertOptions,
+  type V8PrepCache,
+  type V8Script,
+} from './v8.js';
 export {
   applyFunctionHits,
   mergeFunctionHits,
@@ -27,6 +36,7 @@ export {
 export {
   buildEvidence,
   buildFileEvidence,
+  EvidenceAccumulator,
   mergeEvidence,
   type EvidenceSide,
   type FileEvidence,

@@ -91,20 +91,41 @@ export function buildEvidence(files: Iterable<ScannedFile>, cov: CoverageByPath,
  * Evidence with a different bodyHash is not merged: a function can only be merged with itself.
  */
 export function mergeEvidence(list: UnitEvidence[]): UnitEvidence[] {
-  const byKey = new Map<string, UnitEvidence>();
-  for (const e of list) {
-    const key = `${e.functionId}\n${e.bodyHash}\n${e.side}`;
-    const cur = byKey.get(key);
-    if (!cur) {
-      byKey.set(key, { ...e, executableRelLines: [...e.executableRelLines], coveredRelLines: [...e.coveredRelLines] });
-      continue;
-    }
-    cur.executableRelLines = union(cur.executableRelLines, e.executableRelLines);
-    cur.coveredRelLines = union(cur.coveredRelLines, e.coveredRelLines);
-  }
-  return [...byKey.values()];
+  const acc = new EvidenceAccumulator();
+  acc.add(list);
+  return acc.values();
 }
 
-function union(a: number[], b: number[]): number[] {
-  return [...new Set([...a, ...b])].sort((x, y) => x - y);
+/**
+ * {@link mergeEvidence} fed incrementally: adding one test's units costs that test's size, not the
+ * size of everything merged so far.
+ */
+export class EvidenceAccumulator {
+  private readonly byKey = new Map<string, { unit: UnitEvidence; executable: Set<number>; covered: Set<number> }>();
+
+  add(list: Iterable<UnitEvidence>): void {
+    for (const e of list) {
+      const key = `${e.functionId}\n${e.bodyHash}\n${e.side}`;
+      let cur = this.byKey.get(key);
+      if (!cur) {
+        cur = { unit: e, executable: new Set(), covered: new Set() };
+        this.byKey.set(key, cur);
+      }
+      for (const l of e.executableRelLines) cur.executable.add(l);
+      for (const l of e.coveredRelLines) cur.covered.add(l);
+    }
+  }
+
+  get size(): number {
+    return this.byKey.size;
+  }
+
+  values(): UnitEvidence[] {
+    const sorted = (s: Set<number>) => [...s].sort((x, y) => x - y);
+    return [...this.byKey.values()].map(({ unit, executable, covered }) => ({
+      ...unit,
+      executableRelLines: sorted(executable),
+      coveredRelLines: sorted(covered),
+    }));
+  }
 }

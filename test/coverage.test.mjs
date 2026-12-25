@@ -7,7 +7,9 @@ import {
   applyPathMap,
   buildEvidence,
   buildTestBitsets,
+  createV8PrepCache,
   decodeBitset,
+  EvidenceAccumulator,
   encodeBitset,
   extractSourceMapRef,
   mergeEvidence,
@@ -138,6 +140,59 @@ test('v8ToLines maps real inspector coverage to source lines', async () => {
   assert.ok(b.executableRelLines.length > 0);
   assert.equal(a.side, 'CLIENT');
   assert.equal(a.componentName, 'web');
+});
+
+const plain = (cov) =>
+  Object.fromEntries([...cov].map(([p, lc]) => [p, { e: [...lc.executable].sort((a, b) => a - b), c: [...lc.covered].sort((a, b) => a - b) }]));
+
+test('v8ToLines prepCache: same lines as uncached, and the source and map are read once per script', async () => {
+  const ran = await runV8(true);
+  const idle = await runV8(false);
+  const prepCache = createV8PrepCache();
+  let reads = 0;
+  const opts = (cache) => ({
+    getSource: () => {
+      reads++;
+      return ran.code;
+    },
+    io: { readFile: () => undefined },
+    normalize: (src) => normalizeSourcePath(src, { repoRoot: '/tmp/tc-cov-test' }),
+    prepCache: cache,
+  });
+  const keyed = (scripts) => scripts.map((s) => ({ ...s, scriptId: 'h1' }));
+  for (const run of [ran, idle, ran]) {
+    const want = plain(await v8ToLines(run.scripts, opts(undefined)));
+    reads = 0;
+    const got = plain(await v8ToLines(keyed(run.scripts), opts(prepCache)));
+    assert.deepEqual(got, want);
+    assert.ok(reads <= 1);
+  }
+  reads = 0;
+  await v8ToLines(keyed(ran.scripts), opts(prepCache));
+  assert.equal(reads, 0, 'cached scripts do not read their source again');
+
+  const src = 'a();\n\n  b();\nc();';
+  const script = { url: 'x.js', scriptId: 'id1', functions: [{ ranges: [{ startOffset: 0, endOffset: src.length, count: 1 }] }, { ranges: [{ startOffset: 8, endOffset: 12, count: 0 }] }] };
+  const idOpts = (cache) => ({ getSource: () => src, io: { readFile: () => undefined }, normalize: () => null, identity: () => 'x.js', prepCache: cache });
+  const idCache = createV8PrepCache();
+  assert.deepEqual(plain(await v8ToLines([script], idOpts(idCache))), plain(await v8ToLines([script], idOpts(undefined))));
+  assert.deepEqual(plain(await v8ToLines([script], idOpts(idCache))), { 'x.js': { e: [1, 3, 4], c: [1, 4] } });
+});
+
+test('EvidenceAccumulator matches mergeEvidence when fed one test at a time', () => {
+  const base = { functionId: 'f', bodyHash: 'h1', side: 'CLIENT', componentName: 'web', path: 'a.ts', signature: 's' };
+  const tests = [
+    [{ ...base, executableRelLines: [0, 2], coveredRelLines: [0] }, { ...base, functionId: 'g', executableRelLines: [1], coveredRelLines: [] }],
+    [{ ...base, executableRelLines: [1, 2], coveredRelLines: [2] }],
+    [{ ...base, bodyHash: 'h2', executableRelLines: [0], coveredRelLines: [0] }],
+  ];
+  const acc = new EvidenceAccumulator();
+  for (const t of tests) acc.add(t);
+  const key = (u) => `${u.functionId}|${u.bodyHash}`;
+  const sortBy = (l) => [...l].sort((a, b) => key(a).localeCompare(key(b)));
+  assert.deepEqual(sortBy(acc.values()), sortBy(mergeEvidence(tests.flat())));
+  assert.equal(acc.size, 3);
+  assert.deepEqual(acc.values().find((u) => u.functionId === 'f' && u.bodyHash === 'h1').executableRelLines, [0, 1, 2]);
 });
 
 const JACOCO = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
