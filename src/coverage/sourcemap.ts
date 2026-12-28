@@ -7,11 +7,23 @@ export interface SourceMapRef {
   ref?: string;
 }
 
-/** Last `//# sourceMappingURL=` in the script, percent-decoded (turbopack encodes `[` and `]`). */
-export function extractSourceMapRef(source: string): SourceMapRef | null {
-  const re = /\/\/[#@]\s*sourceMappingURL=([^\s]+)\s*$/gm;
+/** The annotation at the end of a line. Module wrappers (vite-node, `Module.wrap`) put code after that line. */
+const ANNOTATION = /\/\/[#@]\s*sourceMappingURL=([^\s]+)\s*$/gm;
+/** A URL that holds a backtick or `${`, or ends in a closing quote, is text in a string or template. */
+const IN_A_STRING = /`|\$\{|["'][);,\]}+]*$/;
+
+/**
+ * The URL of the last `sourceMappingURL` comment in the script. Text inside a string is passed over: code that
+ * writes source maps must not have it read as its own.
+ */
+function sourceMappingUrl(source: string): string | null {
   let last: string | null = null;
-  for (let m = re.exec(source); m; m = re.exec(source)) last = m[1];
+  for (const m of source.matchAll(ANNOTATION)) if (!IN_A_STRING.test(m[1])) last = m[1];
+  return last;
+}
+
+export function extractSourceMapRef(source: string): SourceMapRef | null {
+  const last = sourceMappingUrl(source);
   if (!last) return null;
   const data = /^data:[^,]*?(;base64)?,(.*)$/s.exec(last);
   if (data) {
@@ -61,7 +73,30 @@ export async function loadSourceMap(scriptUrl: string, source: string, io: MapIO
   const abs = r.startsWith('file://') ? fileURLToPath(r) : resolve(dirname(scriptPath), r);
   const localAbs = io.resolveLocalPath ? io.resolveLocalPath(abs) ?? abs : abs;
   const text = io.readFile(localAbs) ?? (localAbs !== abs ? io.readFile(abs) : undefined);
-  return text ? { json: JSON.parse(text), mapUrl: abs } : null;
+  if (text) return { json: JSON.parse(text), mapUrl: abs };
+
+  // `output: 'standalone'` can copy a server chunk without its map. Borrow the map of the build output, only when
+  // that file is byte for byte the script that is running.
+  const built = scriptIsFile && !/^file:/.test(r) ? nextBuildCopyOf(scriptPath) : undefined;
+  if (!built || io.readFile(built) !== source) return null;
+  const mapPath = resolve(dirname(built), r);
+  const borrowed = io.readFile(mapPath);
+  return borrowed ? { json: JSON.parse(borrowed), mapUrl: mapPath } : null;
+}
+
+/**
+ * For a script under `.next/standalone`, the `.next` file it was copied from. In a monorepo the standalone folder
+ * repeats the app's path (`apps/web/.next/standalone/apps/web/.next/...`).
+ */
+function nextBuildCopyOf(scriptPath: string): string | undefined {
+  const m = /^(.*)\/\.next\/standalone\/(.*)$/.exec(scriptPath.replace(/\\/g, '/'));
+  if (!m) return undefined;
+  const [, appDir, rest] = m;
+  const at = `/${rest}`.indexOf('/.next/');
+  if (at < 0) return undefined;
+  const nested = rest.slice(0, Math.max(0, at - 1));
+  if (nested && !appDir.endsWith(`/${nested}`)) return undefined;
+  return `${appDir}/${rest.slice(at)}`;
 }
 
 export function fileUrlOf(absPath: string): string {
