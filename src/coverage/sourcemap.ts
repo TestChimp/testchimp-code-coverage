@@ -7,41 +7,23 @@ export interface SourceMapRef {
   ref?: string;
 }
 
-/** A line that is only the annotation. */
-const OWN_LINE = /^\/\/[#@]\s*sourceMappingURL=(\S+)$/;
-/** The annotation after code. A quote or backtick after it means it is text inside a string. */
-const AFTER_CODE = /\/\/[#@]\s*sourceMappingURL=([^\s'"`]+)$/;
+/** The annotation at the end of a line. Module wrappers (vite-node, `Module.wrap`) put code after that line. */
+const ANNOTATION = /\/\/[#@]\s*sourceMappingURL=([^\s]+)\s*$/gm;
+/** A URL that holds a backtick or `${`, or ends in a closing quote, is text in a string or template. */
+const IN_A_STRING = /`|\$\{|["'][);,\]}+]*$/;
 
 /**
- * The URL named by the script's trailing `sourceMappingURL` comment. Read from the end, past blank lines and
- * comments, up to the last line of code: the same text earlier in the file (a string, a template that writes a
- * source map) is not the script's map.
+ * The URL of the last `sourceMappingURL` comment in the script. Text inside a string is passed over: code that
+ * writes source maps must not have it read as its own.
  */
-function trailingSourceMappingUrl(source: string): string | null {
-  let end = source.length;
-  for (;;) {
-    while (end > 0 && /\s/.test(source[end - 1])) end--;
-    if (end === 0) return null;
-    let start = end;
-    while (start > 0 && source[start - 1] !== '\n' && source[start - 1] !== '\r') start--;
-    const line = source.slice(start, end).trimStart();
-    const lineComment = line.startsWith('//');
-    const own = lineComment ? OWN_LINE.exec(line) : null;
-    if (own) return own[1];
-    if (line.endsWith('*/')) {
-      const open = source.lastIndexOf('/*', end - 3);
-      if (open < 0) return null;
-      end = open;
-    } else if (lineComment) {
-      end = start;
-    } else {
-      return AFTER_CODE.exec(line)?.[1] ?? null;
-    }
-  }
+function sourceMappingUrl(source: string): string | null {
+  let last: string | null = null;
+  for (const m of source.matchAll(ANNOTATION)) if (!IN_A_STRING.test(m[1])) last = m[1];
+  return last;
 }
 
 export function extractSourceMapRef(source: string): SourceMapRef | null {
-  const last = trailingSourceMappingUrl(source);
+  const last = sourceMappingUrl(source);
   if (!last) return null;
   const data = /^data:[^,]*?(;base64)?,(.*)$/s.exec(last);
   if (data) {

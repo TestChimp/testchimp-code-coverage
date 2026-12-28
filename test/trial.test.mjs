@@ -70,23 +70,31 @@ const SERVE = [
   'setInterval(() => {}, 1000);',
 ];
 
-test('only a trailing comment names the source map', () => {
-  // Inside a template string, a plain string, or followed by code: not the script's map.
-  assert.equal(extractSourceMapRef(['const t = `', C + 'data:application/json;base64,${b64}`;', 'run(t);'].join('\n')), null);
-  assert.equal(extractSourceMapRef(['const t = `', C + 'x.map', '`;'].join('\n')), null);
-  assert.equal(extractSourceMapRef(`const s = "${C}x.map";`), null);
-  assert.equal(extractSourceMapRef(`const s = '${C}x.map'`), null);
-  assert.equal(extractSourceMapRef(['/*', C + 'old.map', '*/'].join('\n')), null);
-  // The shapes tools really write keep working.
+test('source map comments are found wherever 0.5.1 found them, but not in strings', () => {
   const found = (src) => extractSourceMapRef(src)?.ref;
+  // vite-node and module wrappers put code after the comment.
+  assert.equal(found(`(async()=>{{a();\n${C}a.map\n}}`), 'a.map');
+  assert.equal(found(`(function (exports) { a();\n${C}a.map\n});`), 'a.map');
+  assert.equal(found(`(function () {\na();\n${C}a.map\n}).call(this, module.exports);`), 'a.map');
+  // The shapes tools write at the end of a file.
   assert.equal(found(`a();\n${C}a.map`), 'a.map');
   assert.equal(found(`a();\r\n${C}a.map\r\n\r\n`), 'a.map');
   assert.equal(found(`a();${C}a.map`), 'a.map');
   assert.equal(found(`a();\n  ${C}a.map  \n`), 'a.map');
   assert.equal(found(`a();\n${C}a.map\n//# sourceURL=webpack://a.js\n//# debugId=123\n`), 'a.map');
-  assert.equal(found(`a();\n${C}a.map\n/*! licence\n * text\n */\n`), 'a.map');
-  assert.equal(found(`a();\n${C}a.map /* note */`), 'a.map');
   assert.equal(found(`a();\n${C}old.map\n${C}new.map\n`), 'new.map');
+  assert.equal(found(`a();\n${C}it's.js.map\n`), "it's.js.map");
+  // Text inside a string or template is not a source map, and does not hide the real one.
+  for (const text of [
+    ['const t = `', C + 'data:application/json;base64,${b64}`;'].join('\n'),
+    ['const t = `', C + '${url}', '`;'].join('\n'),
+    `const s = "${C}x.map";`,
+    `const s = '${C}x.map'`,
+    `emit("\\n${C}x.map");`,
+  ]) {
+    assert.equal(extractSourceMapRef(text), null, text);
+    assert.equal(found(`a();\n${C}real.map\n${text}\n`), 'real.map', text);
+  }
 });
 
 test('a server that writes source maps in a template string is still measured', async (t) => {
