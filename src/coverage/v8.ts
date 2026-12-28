@@ -1,6 +1,6 @@
 import { FlattenMap, TraceMap, eachMapping } from '@jridgewell/trace-mapping';
 import { addLine, type CoverageByPath } from './lines.js';
-import { loadSourceMap, type MapIO } from './sourcemap.js';
+import { loadSourceMap, type LoadedMap, type MapIO } from './sourcemap.js';
 
 /** One entry of `Profiler.takePreciseCoverage().result` (Chrome DevTools Protocol). */
 export interface V8Script {
@@ -143,7 +143,13 @@ export async function v8ToLines(scripts: V8Script[], opts: V8ConvertOptions): Pr
 async function prepareScript(script: V8Script, opts: V8ConvertOptions): Promise<PreparedScript | null> {
   const src = await opts.getSource(script);
   if (src === undefined) return null;
-  const loaded = await loadSourceMap(script.url, src, opts.io);
+  let loaded: LoadedMap | null;
+  try {
+    loaded = await loadSourceMap(script.url, src, opts.io);
+  } catch {
+    // A map that is there but cannot be read says nothing about this script; the other scripts still count.
+    return null;
+  }
   const starts = lineStarts(src);
   if (!loaded) {
     const own = opts.identity?.(script) ?? null;
@@ -157,28 +163,32 @@ async function prepareScript(script: V8Script, opts: V8ConvertOptions): Promise<
     }
     return { length: src.length, identityPath: own, lineFirst };
   }
-  const map = loaded.json.sections ? new FlattenMap(loaded.json, loaded.mapUrl) : new TraceMap(loaded.json, loaded.mapUrl);
   const sourceIndex = new Map<string, number>();
   const sources: string[] = [];
   const offsets: number[] = [];
   const sourceIds: number[] = [];
   const lines: number[] = [];
-  eachMapping(map, (m) => {
-    if (m.source == null || m.originalLine == null) return;
-    const lineStart = starts[m.generatedLine - 1];
-    if (lineStart === undefined) return;
-    const offset = lineStart + m.generatedColumn;
-    if (offset >= src.length) return;
-    let si = sourceIndex.get(m.source);
-    if (si === undefined) {
-      si = sources.length;
-      sources.push(m.source);
-      sourceIndex.set(m.source, si);
-    }
-    offsets.push(offset);
-    sourceIds.push(si);
-    lines.push(m.originalLine);
-  });
+  try {
+    const map = loaded.json.sections ? new FlattenMap(loaded.json, loaded.mapUrl) : new TraceMap(loaded.json, loaded.mapUrl);
+    eachMapping(map, (m) => {
+      if (m.source == null || m.originalLine == null) return;
+      const lineStart = starts[m.generatedLine - 1];
+      if (lineStart === undefined) return;
+      const offset = lineStart + m.generatedColumn;
+      if (offset >= src.length) return;
+      let si = sourceIndex.get(m.source);
+      if (si === undefined) {
+        si = sources.length;
+        sources.push(m.source);
+        sourceIndex.set(m.source, si);
+      }
+      offsets.push(offset);
+      sourceIds.push(si);
+      lines.push(m.originalLine);
+    });
+  } catch {
+    return null;
+  }
   const paths = sources.map((s) => opts.normalize(s, script));
   const keep: number[] = [];
   for (let i = 0; i < offsets.length; i++) if (paths[sourceIds[i]]) keep.push(i);

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.2
+
+### Fixed
+
+- The text `sourceMappingURL=` inside a string (for example in code that writes source maps) is no longer read as the script's source map. It made the whole Node server collector fail with "is not valid JSON". Only a comment at the end of the script counts now.
+- A script whose source map cannot be read is left out, and the other scripts are still measured.
+- A Next.js server built with `output: 'standalone'` now maps to your sources without a `pathMap`. The maps are read from the `.next` build output next to it.
+
+### Added
+
+- `NodeInspectorCollector.collect({ idle: true })` also lists, in `idle`, the server scripts that were loaded but never ran. The default result is unchanged.
+
 ## 0.5.1
 
 ### Fixed

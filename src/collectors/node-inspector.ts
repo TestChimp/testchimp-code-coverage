@@ -9,7 +9,12 @@ export interface InspectorScript extends V8Script {
 interface Target {
   endpoint: string;
   client: CdpClient;
+  /** Server scripts the process has loaded: url by scriptId. */
+  loaded: Map<string, string>;
 }
+
+/** Reading the text of scripts that never ran is extra: stop after this long. */
+const IDLE_MS = 5000;
 
 function split(endpoint: string): { host: string; port: number } {
   const m = /^(?:[a-z]+:\/\/)?([^:/]+):(\d+)/i.exec(endpoint.trim());
@@ -47,6 +52,12 @@ export function isServerSourceUrl(url: string | undefined): boolean {
 export class NodeInspectorCollector {
   private targets: Target[] = [];
   readonly unreachable: string[] = [];
+  /**
+   * Filled by `collect({ idle: true })`: server scripts that are loaded but that V8 reported nothing for, each
+   * with a single range that never ran. `v8ToLines` over them gives every line they map to as not covered, which
+   * tells "nothing ran" apart from "nothing maps to the repo".
+   */
+  idle: InspectorScript[] = [];
 
   constructor(
     private readonly endpoints: string[],
@@ -64,6 +75,10 @@ export class NodeInspectorCollector {
           // The URL carries whatever host the process believes it has; reach it where we found it.
           const wsUrl = String(t.webSocketDebuggerUrl).replace(/^ws:\/\/[^/]+/, `ws://${host}:${port}`);
           const client = await this.connect(wsUrl);
+          const loaded = new Map<string, string>();
+          client.onEvent?.('Debugger.scriptParsed', (p: any) => {
+            if (typeof p?.scriptId === 'string' && isServerSourceUrl(p.url)) loaded.set(p.scriptId, p.url);
+          });
           try {
             await client.send('Profiler.enable', undefined, CALL_MS);
             await client.send('Debugger.enable', undefined, CALL_MS);
@@ -74,7 +89,7 @@ export class NodeInspectorCollector {
             client.close();
             throw e;
           }
-          this.targets.push({ endpoint, client });
+          this.targets.push({ endpoint, client, loaded });
         }
       } catch {
         this.unreachable.push(endpoint);
@@ -84,7 +99,8 @@ export class NodeInspectorCollector {
   }
 
   /** Read what ran since `start`, with script text, then stop measuring. */
-  async collect(): Promise<InspectorScript[]> {
+  async collect(opts: { idle?: boolean } = {}): Promise<InspectorScript[]> {
+    this.idle = [];
     const out: InspectorScript[] = [];
     const targets = this.targets;
     this.targets = [];
@@ -101,6 +117,7 @@ export class NodeInspectorCollector {
           }
         }
         await t.client.send('Profiler.stopPreciseCoverage', undefined, CALL_MS).catch(() => undefined);
+        if (opts.idle) await this.readIdle(t, new Set((taken?.result ?? []).map((s: any) => s.scriptId)));
       } catch {
         // one dead replica must not lose the others' data
         this.unreachable.push(t.endpoint);
@@ -109,6 +126,24 @@ export class NodeInspectorCollector {
       }
     }
     return out;
+  }
+
+  private async readIdle(t: Target, ran: Set<string>): Promise<void> {
+    const deadline = Date.now() + IDLE_MS;
+    for (const [scriptId, url] of t.loaded) {
+      if (ran.has(scriptId)) continue;
+      const left = deadline - Date.now();
+      if (left <= 0) return;
+      try {
+        const src = await t.client.send('Debugger.getScriptSource', { scriptId }, left);
+        const source: string | undefined = src?.scriptSource;
+        if (!source) continue;
+        const ranges = [{ startOffset: 0, endOffset: source.length, count: 0 }];
+        this.idle.push({ url, scriptId, source, functions: [{ functionName: '', ranges }] });
+      } catch {
+        // the script was collected before we could read it
+      }
+    }
   }
 
   /** Drop measurement without reading it (batch aborted). */
