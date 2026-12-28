@@ -60,6 +60,52 @@ test('an imported arrow with zero function hits is not covered', () => {
   assert.equal(report.coverage.get('src/a.ts').covered.has(3), false);
 });
 
+const coveredAfter = (hits, units, covered) => {
+  const coverage = new Map([['src/a.js', { executable: new Set(covered), covered: new Set(covered) }]]);
+  applyFunctionHits(coverage, new Map([['src/a.js', hits]]), new Map([['src/a.js', units]]));
+  return [...coverage.get('src/a.js').covered].sort((a, b) => a - b);
+};
+
+test('a called function does not hide an uncalled one when the file also has a <module> unit', () => {
+  // 1: export const A = 1;  2-4: used()  5-7: never()
+  const units = [{ startLine: 1, endLine: 7 }, { startLine: 2, endLine: 4 }, { startLine: 5, endLine: 7 }];
+  const hits = [{ name: 'used', line: 2, hits: 1 }, { name: 'never', line: 5, hits: 0 }];
+  assert.deepEqual(coveredAfter(hits, units, [1, 2, 3, 4, 5]), [1, 2, 3, 4]);
+});
+
+test('module lines stay covered when the first function in the file was never called', () => {
+  const units = [{ startLine: 1, endLine: 7 }, { startLine: 2, endLine: 4 }, { startLine: 5, endLine: 7 }];
+  const hits = [{ name: 'never', line: 2, hits: 0 }, { name: 'used', line: 5, hits: 1 }];
+  assert.deepEqual(coveredAfter(hits, units, [1, 2, 5, 6]), [1, 5, 6]);
+});
+
+test('a called method does not hide an uncalled one in the same class', () => {
+  // class 3-10 inside a module 1-12, methods 5-6 and 8-9
+  const units = [
+    { startLine: 1, endLine: 12 }, { startLine: 3, endLine: 10 }, { startLine: 5, endLine: 6 }, { startLine: 8, endLine: 9 },
+  ];
+  const hits = [{ name: 'run', line: 5, hits: 2 }, { name: 'stop', line: 8, hits: 0 }];
+  assert.deepEqual(coveredAfter(hits, units, [1, 3, 4, 5, 6, 8, 12]), [1, 3, 4, 5, 6, 12]);
+});
+
+test('an uncalled callback at file level does not uncover the module when the unit kind is known', () => {
+  const units = [{ startLine: 1, endLine: 5, kind: 'module' }, { startLine: 3, endLine: 5, kind: 'function' }];
+  const hits = [{ name: '(anonymous_0)', line: 1, hits: 0 }, { name: 'used', line: 3, hits: 1 }];
+  assert.deepEqual(coveredAfter(hits, units, [1, 2, 3, 4]), [1, 2, 3, 4]);
+});
+
+test('functions that share a line stay covered when one of them was called', () => {
+  const units = [{ startLine: 1, endLine: 1 }, { startLine: 1, endLine: 1 }];
+  const hits = [{ name: 'a', line: 1, hits: 0 }, { name: 'b', line: 1, hits: 1 }];
+  assert.deepEqual(coveredAfter(hits, units, [1]), [1]);
+});
+
+test('an uncalled function with nested callbacks loses all of its lines', () => {
+  const units = [{ startLine: 1, endLine: 9 }, { startLine: 2, endLine: 6 }, { startLine: 7, endLine: 9 }];
+  const hits = [{ name: 'outer', line: 2, hits: 0 }, { name: '(anonymous_1)', line: 4, hits: 0 }, { name: 'used', line: 7, hits: 1 }];
+  assert.deepEqual(coveredAfter(hits, units, [1, 2, 7, 8]), [1, 7, 8]);
+});
+
 test('function hits from two reports keep the call, not the earlier zero', () => {
   const hits = mergeFunctionHits(
     new Map([['src/a.ts', [{ name: 'unused', line: 2, hits: 0 }]]]),

@@ -193,11 +193,6 @@ export function parseIstanbulJson(json: string | any, resolve: ResolvePath): Par
   return { coverage, functionHits };
 }
 
-/**
- * A function whose hit count is 0 contributes no covered lines, even when its declaration line ran at import.
- * Lines that belong only to that function are dropped from `covered`. Shared lines stay covered when another
- * called function also owns them.
- */
 /** Later reports can call a function the first report only imported. Keep the highest hit count per name and line. */
 export function mergeFunctionHits(
   into: Map<string, FunctionHit[]>,
@@ -216,26 +211,53 @@ export function mergeFunctionHits(
   return into;
 }
 
+type UnitRange = { startLine: number; endLine: number; kind?: string };
+
+/** True when `outer` holds `inner` and is larger, as a file's `<module>` or a class's `<class-init>` holds its functions. */
+function wraps(outer: UnitRange, inner: UnitRange): boolean {
+  return outer.startLine <= inner.startLine && outer.endLine >= inner.endLine
+    && outer.endLine - outer.startLine > inner.endLine - inner.startLine;
+}
+
+/**
+ * A function whose hit count is 0 contributes no covered lines, even when its declaration line ran at import.
+ * Lines that belong only to that function are dropped from `covered`. Lines shared with another called function stay
+ * covered, unless that function merely wraps this one.
+ *
+ * A hit belongs to the smallest unit that holds its line. Units can wrap others (`<module>`, `<class-init>`), and
+ * crediting them with a hit from inside would mark every line in the file or class as called. A wrapping unit counts
+ * only a hit on its own first line, and a unit of kind `module` or `class-init` has no hit count at all.
+ */
 export function applyFunctionHits(
   coverage: CoverageByPath,
   functionHits: Map<string, FunctionHit[]>,
-  unitsByPath: Map<string, { startLine: number; endLine: number }[]>,
+  unitsByPath: Map<string, UnitRange[]>,
 ): CoverageByPath {
   for (const [path, hits] of functionHits) {
     const lc = coverage.get(path);
     const units = unitsByPath.get(path);
     if (!lc || !units?.length) continue;
-    const calledLines = new Set<number>();
-    const uncalled = new Set<number>();
-    for (const unit of units) {
-      const hit = hits.find((h) => h.line >= unit.startLine && h.line <= unit.endLine)
-        ?? hits.find((h) => h.line === unit.startLine);
-      if (!hit) continue;
-      const target = hit.hits > 0 ? calledLines : uncalled;
-      for (let line = unit.startLine; line <= unit.endLine; line++) target.add(line);
+    const ownHits = new Map<UnitRange, FunctionHit[]>();
+    for (const hit of hits) {
+      const holding = units.filter((u) => hit.line >= u.startLine && hit.line <= u.endLine);
+      for (const u of holding) {
+        // Functions of the same size on the same lines cannot be told apart, so each gets the hit.
+        if (!holding.some((other) => wraps(u, other))) ownHits.set(u, [...(ownHits.get(u) ?? []), hit]);
+      }
     }
-    for (const line of uncalled) {
-      if (!calledLines.has(line)) lc.covered.delete(line);
+    const called: UnitRange[] = [];
+    const uncalled: UnitRange[] = [];
+    for (const u of units) {
+      if (u.kind === 'module' || u.kind === 'class-init') continue;
+      let own = ownHits.get(u) ?? [];
+      if (units.some((other) => wraps(u, other))) own = own.filter((h) => h.line === u.startLine);
+      if (own.length) (own.some((h) => h.hits > 0) ? called : uncalled).push(u);
+    }
+    for (const u of uncalled) {
+      const sharing = called.filter((c) => !wraps(c, u));
+      for (let line = u.startLine; line <= u.endLine; line++) {
+        if (!sharing.some((c) => line >= c.startLine && line <= c.endLine)) lc.covered.delete(line);
+      }
     }
   }
   return coverage;
