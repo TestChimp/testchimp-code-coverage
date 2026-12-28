@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1
+
+### Fixed
+
+- Unit and integration coverage from lcov and Istanbul reports no longer counts a function that was never called as partly covered. It happened in files with code outside functions, and in classes with field initialisers, once another function in the same file or class had been called: the uncalled function kept the declaration line that ran at import. Unit coverage can go down after upgrading, because these functions now show as not run.
+- Code outside functions stays covered when the first function in the file was never called.
+
 ## 0.5.0
 
 ### Added
