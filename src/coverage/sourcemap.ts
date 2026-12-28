@@ -70,20 +70,18 @@ export async function loadSourceMap(scriptUrl: string, source: string, io: MapIO
     const text = await io.fetchText?.(url);
     return text ? { json: JSON.parse(text), mapUrl: url } : null;
   }
-  if (scriptIsFile && !/^file:/.test(r)) {
-    const built = nextBuildCopyOf(scriptPath);
-    // `output: 'standalone'` copies the server chunks but not their maps. Borrow the map of the build output only
-    // when that file is byte for byte the script that is running.
-    if (built && io.readFile(built) === source) {
-      const mapPath = resolve(dirname(built), r);
-      const text = io.readFile(mapPath);
-      if (text) return { json: JSON.parse(text), mapUrl: mapPath };
-    }
-  }
   const abs = r.startsWith('file://') ? fileURLToPath(r) : resolve(dirname(scriptPath), r);
   const localAbs = io.resolveLocalPath ? io.resolveLocalPath(abs) ?? abs : abs;
   const text = io.readFile(localAbs) ?? (localAbs !== abs ? io.readFile(abs) : undefined);
-  return text ? { json: JSON.parse(text), mapUrl: abs } : null;
+  if (text) return { json: JSON.parse(text), mapUrl: abs };
+
+  // `output: 'standalone'` can copy a server chunk without its map. Borrow the map of the build output, only when
+  // that file is byte for byte the script that is running.
+  const built = scriptIsFile && !/^file:/.test(r) ? nextBuildCopyOf(scriptPath) : undefined;
+  if (!built || io.readFile(built) !== source) return null;
+  const mapPath = resolve(dirname(built), r);
+  const borrowed = io.readFile(mapPath);
+  return borrowed ? { json: JSON.parse(borrowed), mapUrl: mapPath } : null;
 }
 
 /**

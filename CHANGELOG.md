@@ -6,7 +6,7 @@
 
 - The text `sourceMappingURL=` inside a string or template (for example in code that writes source maps) is no longer read as the script's source map. It made the whole Node server collector fail with "is not valid JSON".
 - A script whose source map cannot be read is left out, and the other scripts are still measured.
-- A Next.js server built with `output: 'standalone'` now maps to your sources without a `pathMap`. The maps are read from the `.next` build output next to it. A custom `distDir` is not detected.
+- A Next.js server built with `output: 'standalone'` now maps to your sources without a `pathMap`. Where a server chunk was copied without its map, the map is read from the `.next` build output next to it. A custom `distDir` is not detected.
 
 ### Added
 

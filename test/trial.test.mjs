@@ -6,6 +6,7 @@ import { join, dirname } from 'node:path';
 import { test } from 'node:test';
 import {
   extractSourceMapRef,
+  loadSourceMap,
   NodeInspectorCollector,
   normalizeSourcePath,
   v8ToLines,
@@ -171,6 +172,14 @@ for (const [name, appDir, inStandalone] of [['app at the repo root', '', ''], ['
     assert.ok(cov.get(path)?.covered.has(2), `${path} in ${[...cov.keys()]}`);
   });
 }
+
+test('a standalone chunk that has its own map keeps using it', async () => {
+  const { standalone, map } = standaloneApp('', '');
+  const script = join(standalone, '.next/server/chunks/route.js');
+  write(`${script}.map`, map);
+  const loaded = await loadSourceMap(script, readFileSync(script, 'utf8'), io);
+  assert.equal(loaded.mapUrl, `${script}.map`);
+});
 
 test('a standalone chunk that differs from the build output does not borrow its map', async (t) => {
   const { repo, app, standalone } = standaloneApp('', '');
